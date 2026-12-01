@@ -42,6 +42,57 @@
 #include <SDL2/SDL_events.h>
 #include <SDL2/SDL.h>
 
+#include <stddef.h>
+
+/*
+ * COM objects given to the game. The game sees a pointer to a pointer to a vtable.
+ * On 64-bit hosts the game can't use 64-bit pointers, so it gets a "holder" in game memory
+ * with a 32-bit vtable of function IDs, and the holder keeps the host object pointer.
+ */
+#ifdef NFS_GUEST_ARENA
+	typedef struct
+	{
+		gptr_t vtbl; // The only field visible to the game
+		uint32_t numMethods;
+		void *obj;
+	} ComHolder;
+
+	#define SELF(this) (*(__typeof__(*(this)) *)&((ComHolder *)(this))->obj)
+
+	static void *createComHolder(void *obj, size_t numMethods)
+	{
+		ComHolder *holder = (ComHolder *)gcalloc(1, sizeof(ComHolder));
+		gptr_t *vtbl = (gptr_t *)gcalloc(numMethods, sizeof(gptr_t));
+		void **methods = (void **)obj;
+		size_t i;
+		for (i = 0; i < numMethods; ++i)
+			vtbl[i] = methods[i] ? GAME_FN_ID(methods[i]) : 0;
+		holder->vtbl = H2G(vtbl);
+		holder->numMethods = numMethods;
+		holder->obj = obj;
+		return holder;
+	}
+	static void freeComHolder(void *holder)
+	{
+		gfree(G2H(((ComHolder *)holder)->vtbl));
+		gfree(holder);
+	}
+#else
+	#define SELF(this) (*(this))
+
+	static void *createComHolder(void *obj, size_t numMethods)
+	{
+		void **holder = (void **)malloc(sizeof(void *));
+		*holder = obj;
+		return holder;
+	}
+	static void freeComHolder(void *holder)
+	{
+		free(holder);
+	}
+#endif
+#define NUM_METHODS(type) (offsetof(type, guid) / sizeof(void *))
+
 #define MOUSE        0x6F1D2B60
 #define JOYSTICK     0x6F1D2B70
 #define FORCE_CONST  0x13541C20
@@ -363,7 +414,7 @@ static void setEffect(DirectInputEffect *dinputEffect, const DIEFFECT *di_eff)
 	{
 		case FORCE_CONST:
 		{
-			const DICONSTANTFORCE *di_constant = (const DICONSTANTFORCE *)di_eff->typeSpecificParams;
+			const DICONSTANTFORCE *di_constant = (const DICONSTANTFORCE *)G2H(di_eff->typeSpecificParams);
 			switch (dinputEffect->effect.type)
 			{
 				case SDL_HAPTIC_CONSTANT:
@@ -374,7 +425,7 @@ static void setEffect(DirectInputEffect *dinputEffect, const DIEFFECT *di_eff)
 					if (dinputEffect->useCartesian)
 					{
 						sdl_constant->direction.type = SDL_HAPTIC_CARTESIAN;
-						int32_t direction = di_eff->rglDirection[0] / 100;
+						int32_t direction = ((const int32_t *)G2H(di_eff->rglDirection))[0] / 100;
 	//					fprintf(stderr, "Constant: %d\n", direction);
 						if (direction > 0 && direction < 180)
 						{
@@ -413,7 +464,7 @@ static void setEffect(DirectInputEffect *dinputEffect, const DIEFFECT *di_eff)
 					else
 					{
 						sdl_constant->direction.type = SDL_HAPTIC_POLAR;
-						sdl_constant->direction.dir[0] = di_eff->rglDirection[0];
+						sdl_constant->direction.dir[0] = ((const int32_t *)G2H(di_eff->rglDirection))[0];
 					}
 					break;
 				}
@@ -434,7 +485,7 @@ static void setEffect(DirectInputEffect *dinputEffect, const DIEFFECT *di_eff)
 		}
 		case FORCE_SQUARE:
 		{
-			const DIPERIODIC *di_periodic = (const DIPERIODIC *)di_eff->typeSpecificParams;
+			const DIPERIODIC *di_periodic = (const DIPERIODIC *)G2H(di_eff->typeSpecificParams);
 			switch (dinputEffect->effect.type)
 			{
 				case SDL_HAPTIC_SINE:
@@ -462,7 +513,7 @@ static void setEffect(DirectInputEffect *dinputEffect, const DIEFFECT *di_eff)
 		}
 		case FORCE_SPRING:
 		{
-			const DICONDITION *di_condition = (const DICONDITION *)di_eff->typeSpecificParams;
+			const DICONDITION *di_condition = (const DICONDITION *)G2H(di_eff->typeSpecificParams);
 			SDL_HapticCondition *sdl_condition = &dinputEffect->effect.condition;
 			sdl_condition->length = length;
 			sdl_condition->center[0] = convertDiToS16(di_condition[0].offset);
@@ -516,20 +567,20 @@ static void setEffect(DirectInputEffect *dinputEffect, const DIEFFECT *di_eff)
 MAYBE_STATIC REALIGN STDCALL uint32_t QueryInterface(void **this, const IID *const riid, void **object)
 {
 	/* Joystick only */
-	++((DirectInputObject *)(*this - sizeof(DirectInputObject)))->ref;
-	*object = this;
-//	fprintf(stderr, "QueryInterface: 0x%X %p\n", (*riid)[0], *this);
+	++((DirectInputObject *)(SELF(this) - sizeof(DirectInputObject)))->ref;
+	*(gptr_t *)object = H2G(this);
+//	fprintf(stderr, "QueryInterface: 0x%X %p\n", (*riid)[0], SELF(this));
 	return 0;
 }
 MAYBE_STATIC REALIGN STDCALL uint32_t Release(void **this)
 {
-	DirectInputObject *dinputObj = (DirectInputObject *)(*this - sizeof(DirectInputObject));
+	DirectInputObject *dinputObj = (DirectInputObject *)(SELF(this) - sizeof(DirectInputObject));
 	if (--dinputObj->ref)
 		return 0;
 
 	if (dinputObj->is_device)
 	{
-		DirectInputDevice *dinputDev = (*(DirectInputDevice **)this);
+		DirectInputDevice *dinputDev = ((DirectInputDevice *)SELF(this));
 		if (dinputDev->guid.a == JOYSTICK)
 		{
 			int32_t joyIdx = dinputDev->guid.b;
@@ -552,9 +603,9 @@ MAYBE_STATIC REALIGN STDCALL uint32_t Release(void **this)
 	}
 
 	free(dinputObj);
-	free(this);
+	freeComHolder(this);
 
-//	fprintf(stderr, "Release: 0x%p\n", *this);
+//	fprintf(stderr, "Release: 0x%p\n", SELF(this));
 	return 0;
 }
 
@@ -562,33 +613,33 @@ MAYBE_STATIC REALIGN STDCALL uint32_t Release(void **this)
 
 MAYBE_STATIC REALIGN STDCALL uint32_t SetParameters(DirectInputEffect **this, const DIEFFECT *eff, uint32_t flags)
 {
-//	fprintf(stderr, "[%p] SetParameters: %X %X\n", *this, (*this)->effect.type, flags);
-	setEffect(*this, eff);
-	maybeRestartEffect(*this);
+//	fprintf(stderr, "[%p] SetParameters: %X %X\n", SELF(this), SELF(this)->effect.type, flags);
+	setEffect(SELF(this), eff);
+	maybeRestartEffect(SELF(this));
 	return 0;
 }
 MAYBE_STATIC REALIGN STDCALL uint32_t Start(DirectInputEffect **this, uint32_t iterations, uint32_t flags)
 {
-//	fprintf(stderr, "[%p] Start: %X %d %X\n", *this, (*this)->effect.type, iterations, flags);
-	(*this)->playing = true;
-	maybeRestartEffect(*this);
+//	fprintf(stderr, "[%p] Start: %X %d %X\n", SELF(this), SELF(this)->effect.type, iterations, flags);
+	SELF(this)->playing = true;
+	maybeRestartEffect(SELF(this));
 	return 0;
 }
 MAYBE_STATIC REALIGN STDCALL uint32_t Stop(DirectInputEffect **this)
 {
-//	fprintf(stderr, "[%p] Stop: %X\n", *this, (*this)->effect.type);
-	maybeStopEffect(*this, false);
+//	fprintf(stderr, "[%p] Stop: %X\n", SELF(this), SELF(this)->effect.type);
+	maybeStopEffect(SELF(this), false);
 	return 0;
 }
 MAYBE_STATIC REALIGN STDCALL uint32_t Download(DirectInputEffect **this)
 {
-//	fprintf(stderr, "[%p] Download: %X\n", *this, (*this)->real_type);
+//	fprintf(stderr, "[%p] Download: %X\n", SELF(this), SELF(this)->real_type);
 	return 0;
 }
 MAYBE_STATIC REALIGN STDCALL uint32_t Unload(DirectInputEffect **this)
 {
-//	fprintf(stderr, "[%p] Unload: %X\n", *this, (*this)->effect.type);
-	maybeStopEffect(*this, false);
+//	fprintf(stderr, "[%p] Unload: %X\n", SELF(this), SELF(this)->effect.type);
+	maybeStopEffect(SELF(this), false);
 	return 0;
 }
 
@@ -597,9 +648,9 @@ MAYBE_STATIC REALIGN STDCALL uint32_t Unload(DirectInputEffect **this)
 MAYBE_STATIC REALIGN STDCALL uint32_t GetCapabilities(DirectInputDevice **this, DIDEVCAPS *devCaps)
 {
 	/* Joystick only */
-	if ((*this)->guid.a == JOYSTICK)
+	if (SELF(this)->guid.a == JOYSTICK)
 	{
-	//	fprintf(stderr, "GetCapabilities %p\n", *this);
+	//	fprintf(stderr, "GetCapabilities %p\n", SELF(this));
 		memset(&devCaps->flags, 0, sizeof(DIDEVCAPS) - sizeof(uint32_t));
 		devCaps->flags = 0x100; //DIDC_FORCEFEEDBACK
 		devCaps->buttons = 32;
@@ -611,37 +662,37 @@ MAYBE_STATIC REALIGN STDCALL uint32_t SetProperty(DirectInputDevice **this, cons
 {
 	if (rguidProp == (void *)0x7 /*DIPROP_FFGAIN*/)
 	{
-		(*this)->gain = ((const DIPROPDWORD *)pdiph)->dwData / 100;
-		if ((*this)->haptic)
-			SDL_HapticSetGain((*this)->haptic, (*this)->gain);
+		SELF(this)->gain = ((const DIPROPDWORD *)pdiph)->dwData / 100;
+		if (SELF(this)->haptic)
+			SDL_HapticSetGain(SELF(this)->haptic, SELF(this)->gain);
 	}
 	return 0;
 }
 MAYBE_STATIC REALIGN STDCALL uint32_t Acquire(DirectInputDevice **this)
 {
-//	fprintf(stderr, "Acquire: %p %X\n", *this);
+//	fprintf(stderr, "Acquire: %p %X\n", SELF(this));
 	return 0;
 }
 MAYBE_STATIC REALIGN STDCALL uint32_t Unacquire(DirectInputDevice **this)
 {
-//	fprintf(stderr, "Unacquire: %u\n", (*this)->ref);
+//	fprintf(stderr, "Unacquire: %u\n", SELF(this)->ref);
 	return 0;
 }
 MAYBE_STATIC REALIGN STDCALL uint32_t GetDeviceState(DirectInputDevice **this, uint32_t cbData, void *data)
 {
 	/* Joystick only */
-	if (!data || cbData != sizeof(DIJOYSTATE) || (*this)->guid.a != JOYSTICK)
+	if (!data || cbData != sizeof(DIJOYSTATE) || SELF(this)->guid.a != JOYSTICK)
 		return 0;
 
 	DIJOYSTATE *joyState = (DIJOYSTATE *)data;
 	SDL_memset4(joyState->axes, 0x8000, 8);
 	memset(joyState->buttons, 0, sizeof joyState->buttons);
 
-	SDL_Joystick *joy = (*this)->joy;
+	SDL_Joystick *joy = SELF(this)->joy;
 	if (!joy)
 		return 0;
 
-	int32_t joyIdx = (*this)->guid.b;
+	int32_t joyIdx = SELF(this)->guid.b;
 
 	int32_t numButtons = SDL_min(SDL_JoystickNumButtons(joy), 32);
 	int32_t numAxes = SDL_min(SDL_JoystickNumAxes(joy), 6);
@@ -651,11 +702,11 @@ MAYBE_STATIC REALIGN STDCALL uint32_t GetDeviceState(DirectInputDevice **this, u
 
 	if (joystickEscButton[joyIdx] >= 0 && joystickEscButton[joyIdx] < numButtons)
 	{
-		simulateKey(SDLK_ESCAPE, SDL_SCANCODE_ESCAPE, SDL_JoystickGetButton(joy, joystickEscButton[joyIdx]), &(*this)->escPressed);
+		simulateKey(SDLK_ESCAPE, SDL_SCANCODE_ESCAPE, SDL_JoystickGetButton(joy, joystickEscButton[joyIdx]), &SELF(this)->escPressed);
 	}
 	if (joystickResetButton[joyIdx] >= 0 && joystickResetButton[joyIdx] < numButtons)
 	{
-		simulateKey(SDLK_F11 + joyIdx, SDL_SCANCODE_F11 + joyIdx, SDL_JoystickGetButton(joy, joystickResetButton[joyIdx]), &(*this)->resetPressed);
+		simulateKey(SDLK_F11 + joyIdx, SDL_SCANCODE_F11 + joyIdx, SDL_JoystickGetButton(joy, joystickResetButton[joyIdx]), &SELF(this)->resetPressed);
 	}
 	if (numHats > 0)
 	{
@@ -686,14 +737,14 @@ MAYBE_STATIC REALIGN STDCALL uint32_t GetDeviceState(DirectInputDevice **this, u
 		}
 		for (i = 0; i < 4; ++i)
 		{
-			simulateKey(SDLK_RIGHT + i, SDL_SCANCODE_RIGHT + i, pressed[i], &(*this)->dpadPressed[i]);
+			simulateKey(SDLK_RIGHT + i, SDL_SCANCODE_RIGHT + i, pressed[i], &SELF(this)->dpadPressed[i]);
 		}
 	}
 	else for (i = 0; i < 4; ++i)
 	{
 		if (joystickDPadButtons[joyIdx][i] >= 0 && joystickDPadButtons[joyIdx][i] < numButtons)
 		{
-			simulateKey(SDLK_RIGHT + i, SDL_SCANCODE_RIGHT + i, SDL_JoystickGetButton(joy, joystickDPadButtons[joyIdx][i]), &(*this)->dpadPressed[i]);
+			simulateKey(SDLK_RIGHT + i, SDL_SCANCODE_RIGHT + i, SDL_JoystickGetButton(joy, joystickDPadButtons[joyIdx][i]), &SELF(this)->dpadPressed[i]);
 		}
 	}
 
@@ -756,7 +807,7 @@ MAYBE_STATIC REALIGN STDCALL uint32_t GetDeviceState(DirectInputDevice **this, u
 MAYBE_STATIC REALIGN STDCALL uint32_t GetDeviceData(DirectInputDevice **this, uint32_t cbObjectData, DIDEVICEOBJECTDATA *rgdod, uint32_t *pdwInOut, uint32_t dwFlags)
 {
 	/* Mouse only. This implementation forces the absolute position of the mouse cursor. */
-	if (!rgdod || !pdwInOut || (*this)->guid.a != MOUSE || *pdwInOut < 3)
+	if (!rgdod || !pdwInOut || SELF(this)->guid.a != MOUSE || *pdwInOut < 3)
 		return 0;
 
 	uint32_t i;
@@ -767,22 +818,22 @@ MAYBE_STATIC REALIGN STDCALL uint32_t GetDeviceData(DirectInputDevice **this, ui
 	for (i = 3; i < *pdwInOut; ++i)
 		rgdod[i].dwOfs = 8; //Nothing
 
-	if (mousePositionX != (*this)->lastX || mousePositionY != (*this)->lastY)
+	if (mousePositionX != SELF(this)->lastX || mousePositionY != SELF(this)->lastY)
 	{
 		/* Move the mouse cursor if game changes cursor position */
 		SDL_WarpMouseInWindow(NULL, (mousePositionX / dpr * winWidth / 640.0f) + 0.5f, (mousePositionY / dpr * winHeight / 480.0f) + 0.5f);
-		(*this)->lastX = mousePositionX;
-		(*this)->lastY = mousePositionY;
+		SELF(this)->lastX = mousePositionX;
+		SELF(this)->lastY = mousePositionY;
 	}
 	else
 	{
 		if (touchId != 0)
 		{
-			(*this)->lastX += touchDX * dpr * 640.0f + 0.5f;
-			(*this)->lastY += touchDY * dpr * 480.0f + 0.5f;
+			SELF(this)->lastX += touchDX * dpr * 640.0f + 0.5f;
+			SELF(this)->lastY += touchDY * dpr * 480.0f + 0.5f;
 			touchDX = touchDY = 0.0f;
-			rgdod[0].dwData = (*this)->lastX - mousePositionX;
-			rgdod[1].dwData = (*this)->lastY - mousePositionY;
+			rgdod[0].dwData = SELF(this)->lastX - mousePositionX;
+			rgdod[1].dwData = SELF(this)->lastY - mousePositionY;
 		}
 		else
 		{
@@ -792,10 +843,10 @@ MAYBE_STATIC REALIGN STDCALL uint32_t GetDeviceData(DirectInputDevice **this, ui
 			if (x || y) /* Only when mouse moved */
 			{
 				SDL_GetMouseState(&x, &y);
-				(*this)->lastX = (x * dpr * 640.0f / winWidth)  + 0.5f;
-				(*this)->lastY = (y * dpr * 480.0f / winHeight) + 0.5f;
-				rgdod[0].dwData = (*this)->lastX - mousePositionX;
-				rgdod[1].dwData = (*this)->lastY - mousePositionY;
+				SELF(this)->lastX = (x * dpr * 640.0f / winWidth)  + 0.5f;
+				SELF(this)->lastY = (y * dpr * 480.0f / winHeight) + 0.5f;
+				rgdod[0].dwData = SELF(this)->lastX - mousePositionX;
+				rgdod[1].dwData = SELF(this)->lastY - mousePositionY;
 			}
 			if (!lastMouseButton)
 				rgdod[2].dwData = -mouseButton;
@@ -815,12 +866,12 @@ MAYBE_STATIC REALIGN STDCALL uint32_t SetDataFormat(DirectInputDevice **this, co
 }
 MAYBE_STATIC REALIGN STDCALL uint32_t SetEventNotification(DirectInputDevice **this, void *hEvent)
 {
-//	fprintf(stderr, "SetEventNotification: %p 0x%p\n", *this, hEvent);
+//	fprintf(stderr, "SetEventNotification: %p 0x%p\n", SELF(this), hEvent);
 	return 0;
 }
 MAYBE_STATIC REALIGN STDCALL uint32_t SetCooperativeLevel(DirectInputDevice **this, void *hwnd, uint32_t dwFlags)
 {
-//	fprintf(stderr, "SetCooperativeLevel: %p %p 0x%X\n", *this, hwnd, dwFlags);
+//	fprintf(stderr, "SetCooperativeLevel: %p %p 0x%X\n", SELF(this), hwnd, dwFlags);
 	return 0;
 }
 MAYBE_STATIC REALIGN STDCALL uint32_t CreateEffect(DirectInputDevice **this, const GUID *const rguid, const DIEFFECT *di_eff, DirectInputEffect ***deff, void *punkOuter)
@@ -829,7 +880,7 @@ MAYBE_STATIC REALIGN STDCALL uint32_t CreateEffect(DirectInputDevice **this, con
 	DirectInputEffect *dinput_eff = (DirectInputEffect *)calloc(1, sizeof(DirectInputObject) + sizeof(DirectInputEffect));
 	((DirectInputObject *)dinput_eff)->ref = 1;
 	dinput_eff = (void *)dinput_eff + sizeof(DirectInputObject);
-	dinput_eff->gain = &(*this)->gain;
+	dinput_eff->gain = &SELF(this)->gain;
 	dinput_eff->effect_idx = -1;
 
 	dinput_eff->SetParameters = WRAP_NAME(SetParameters);
@@ -840,51 +891,50 @@ MAYBE_STATIC REALIGN STDCALL uint32_t CreateEffect(DirectInputDevice **this, con
 
 	memcpy(&dinput_eff->guid, rguid, sizeof(GUID));
 
-	maybeInitEffect(*this, dinput_eff);
+	maybeInitEffect(SELF(this), dinput_eff);
 	setEffect(dinput_eff, di_eff);
 
 //	fprintf(stderr, "%X %X %d\n", dinputEff->guid.a, dinputEff->effect.type, dinputEff->effect_idx);
 
-	*deff = malloc(sizeof(void *));
-	**deff = dinput_eff;
+	*(gptr_t *)deff = H2G(createComHolder(dinput_eff, NUM_METHODS(DirectInputEffect)));
 
-	(*this)->num_effects += 1;
+	SELF(this)->num_effects += 1;
 
-	(*this)->effects = (DirectInputEffect **)realloc((*this)->effects, (*this)->num_effects * sizeof(DirectInputEffect *));
-	(*this)->effects[(*this)->num_effects - 1] = dinput_eff;
+	SELF(this)->effects = (DirectInputEffect **)realloc(SELF(this)->effects, SELF(this)->num_effects * sizeof(DirectInputEffect *));
+	SELF(this)->effects[SELF(this)->num_effects - 1] = dinput_eff;
 
 	return 0;
 }
 MAYBE_STATIC REALIGN STDCALL uint32_t GetObjectInfo(DirectInputDevice **this, DIDEVICEOBJECTINSTANCEA *pdidoi, uint32_t dwObj, uint32_t dwHow)
 {
 	/* Joystick only */
-//	fprintf(stderr, "GetObjectInfo: %p %d %d\n", *this, dwObj, dwHow);
+//	fprintf(stderr, "GetObjectInfo: %p %d %d\n", SELF(this), dwObj, dwHow);
 	memset(&pdidoi->guidType, 0, sizeof(DIDEVICEOBJECTINSTANCEA) - sizeof(uint32_t));
 	return 0;
 }
 MAYBE_STATIC REALIGN STDCALL uint32_t SendForceFeedbackCommand(DirectInputDevice **this, uint32_t flags)
 {
 	/* Joystick only */
-//	fprintf(stderr, "[%p] SendForceFeedbackCommand: %X\n", *this, flags);
+//	fprintf(stderr, "[%p] SendForceFeedbackCommand: %X\n", SELF(this), flags);
 	int32_t i;
 	switch (flags)
 	{
 		case 0x01: //DISFFC_RESET
 		case 0x02: //DISFFC_STOPALL
-			for (i = 0; i < (*this)->num_effects; ++i)
-				maybeStopEffect((*this)->effects[i], false);
+			for (i = 0; i < SELF(this)->num_effects; ++i)
+				maybeStopEffect(SELF(this)->effects[i], false);
 			break;
 		case 0x04: //DISFFC_PAUSE
 		case 0x20: //DISFFC_SETACTUATORSOFF
-			for (i = 0; i < (*this)->num_effects; ++i)
-				maybeStopEffect((*this)->effects[i], true);
+			for (i = 0; i < SELF(this)->num_effects; ++i)
+				maybeStopEffect(SELF(this)->effects[i], true);
 			break;
 		case 0x08: //DISFFC_CONTINUE
 		case 0x10: //DISFFC_SETACTUATORSON
-			for (i = 0; i < (*this)->num_effects; ++i)
+			for (i = 0; i < SELF(this)->num_effects; ++i)
 			{
-				if ((*this)->effects[i]->guid.a == FORCE_SQUARE)
-					maybeRestartEffect((*this)->effects[i]);
+				if (SELF(this)->effects[i]->guid.a == FORCE_SQUARE)
+					maybeRestartEffect(SELF(this)->effects[i]);
 			}
 			break;
 	}
@@ -896,7 +946,7 @@ MAYBE_STATIC REALIGN STDCALL uint32_t Poll(DirectInputDevice **this)
 
 	SDL_JoystickUpdate();
 
-	ensureJoyOpen(*this);
+	ensureJoyOpen(SELF(this));
 
 	return 0;
 }
@@ -933,8 +983,7 @@ MAYBE_STATIC REALIGN STDCALL uint32_t CreateDevice(void **this, const GUID *cons
 
 	if (dinputDev->guid.a == MOUSE || dinputDev->guid.a == JOYSTICK)
 	{
-		*directInputDevice = malloc(sizeof(void *));
-		**directInputDevice = dinputDev;
+		*(gptr_t *)directInputDevice = H2G(createComHolder(dinputDev, NUM_METHODS(DirectInputDevice)));
 		return 0;
 	}
 
@@ -950,11 +999,21 @@ MAYBE_STATIC REALIGN STDCALL uint32_t EnumDevices(void **this, uint32_t devType,
 	uint32_t i;
 	for (i = 0; i < 2; ++i)
 	{
+#ifdef NFS_GUEST_ARENA
+		DIDEVICEINSTANCEA *deviceInstancePtr = (DIDEVICEINSTANCEA *)gcalloc(1, sizeof(DIDEVICEINSTANCEA)); // The game reads it
+		#define deviceInstance (*deviceInstancePtr)
+#else
 		DIDEVICEINSTANCEA deviceInstance = {0};
+#endif
 		deviceInstance.guidInstance.a = JOYSTICK;
 		deviceInstance.guidInstance.b = i;
 #ifdef NFS_CPP
-		if (!wrap_stdcall2_ret(dinput_game_thread, callback, &deviceInstance, ref))
+		BOOL cont = wrap_stdcall2_ret(dinput_game_thread, callback, (int32_t)(uintptr_t)&deviceInstance, (int32_t)(uintptr_t)ref);
+	#ifdef NFS_GUEST_ARENA
+		#undef deviceInstance
+		gfree(deviceInstancePtr);
+	#endif
+		if (!cont)
 #else
 		if (!callback(&deviceInstance, ref))
 #endif
@@ -977,8 +1036,7 @@ REALIGN STDCALL uint32_t DirectInputCreateA_wrap(MAYBE_THIS void *hInstance, uin
 	dinput->CreateDevice = WRAP_NAME(CreateDevice);
 	dinput->EnumDevices = WRAP_NAME(EnumDevices);
 
-	*directInputA = malloc(sizeof(void *));
-	**directInputA = dinput;
+	*(gptr_t *)directInputA = H2G(createComHolder(dinput, sizeof(DirectInput) / sizeof(void *)));
 
 #ifdef NFS_CPP
 	dinput_game_thread = this;

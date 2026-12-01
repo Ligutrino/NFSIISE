@@ -24,11 +24,25 @@ typedef struct
 	StfEntry laps[3][10];
 } Stf;
 
-REALIGN REGPARM FILE *fopen_wrap(const char *fileName, const char *p)
+static FILE *fopenConverted(const char *fileName, const char *p)
 {
 	char *tmpFileName = convertFilePath(fileName, true);
 	FILE *f = fopen(tmpFileName, p);
 	free(tmpFileName);
+	return f;
+}
+
+REALIGN REGPARM void *fopen_wrap(const char *fileName, const char *p)
+{
+	FILE *f = fopenConverted(fileName, p);
+#ifdef NFS_GUEST_ARENA
+	if (f)
+	{
+		FILE **box = (FILE **)gmalloc(sizeof(FILE *));
+		*box = f;
+		return box;
+	}
+#endif
 	return f;
 }
 
@@ -44,7 +58,11 @@ static void readEntry(FILE *f, StfEntry *stfEntry)
 
 REALIGN REGPARM void fetchTrackRecords(MAYBE_THIS uint32_t trackNo, BOOL clear)
 {
+#ifdef NFS_GUEST_ARENA
+	char *buffer = (char *)gmalloc(MAX_PATH); // The game writes the path here
+#else
 	char buffer[MAX_PATH];
+#endif
 	Stf stf;
 	FILE *f;
 
@@ -54,7 +72,7 @@ REALIGN REGPARM void fetchTrackRecords(MAYBE_THIS uint32_t trackNo, BOOL clear)
 	{
 		//Get the track records relative file path, +20 means that we want a text file (ssf), not a binary file (stf)
 		sub_41B250(trackNo + 20, buffer);
-		if ((f = fopen_wrap(buffer, "r")))
+		if ((f = fopenConverted(buffer, "r")))
 		{
 			//Skip unneeded data
 			fgets(buffer, 80, f);
@@ -76,9 +94,12 @@ REALIGN REGPARM void fetchTrackRecords(MAYBE_THIS uint32_t trackNo, BOOL clear)
 
 	//Get the track records relative file path, get a binary file (stf)
 	sub_41B250(trackNo, buffer);
-	if ((f = fopen_wrap(buffer, "wb")))
+	if ((f = fopenConverted(buffer, "wb")))
 	{
 		fwrite(&stf, 1, sizeof stf, f);
 		fclose(f);
 	}
+#ifdef NFS_GUEST_ARENA
+	gfree(buffer);
+#endif
 }

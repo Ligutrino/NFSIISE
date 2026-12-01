@@ -11,6 +11,8 @@
 #include <stdlib.h>
 #include <stdio.h>
 
+#include "GuestMemory.h"
+
 #ifdef NOT_COMPILING
 	#define STDCALL
 	#define REGPARM

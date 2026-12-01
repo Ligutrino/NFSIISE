@@ -11,7 +11,7 @@ static void (REGPARM *getSamples)(void *samples, uint32_t num_samples_per_chn);
 	extern void *audio_game_thread;
 
 	#define getSamplesFunc(a,b) \
-		wrap_regparm2(audio_game_thread, getSamples, a, b)
+		wrap_regparm2(audio_game_thread, getSamples, (int32_t)(uintptr_t)(a), b)
 #else
 	#define getSamplesFunc(a,b) \
 		getSamples(a, b)
@@ -48,9 +48,16 @@ static void audioCallback(void *userdata, uint8_t *stream, int32_t len)
 		memcpy(buffer, buffer + len, buffer_pos -= len);
 	}
 }
+#ifdef NFS_GUEST_ARENA
+static int16_t *interpSamples; // The game writes samples here, so it must be in game memory
+#endif
 static void audioCallbackInterp(void *userdata, uint8_t *stream, int32_t len)
 {
+#ifdef NFS_GUEST_ARENA
+	int16_t *samples = interpSamples;
+#else
 	int16_t samples[256 * CHN_CNT];
+#endif
 	int16_t *buffer_16b;
 	uint32_t i, c;
 	while (buffer_pos < len)
@@ -111,16 +118,25 @@ REALIGN REGPARM uint32_t iSNDdirectstart_(uint32_t arg1, void *hWnd)
 	SDL_AudioSpec audioSpecOut;
 	audioDevice = SDL_OpenAudioDevice(NULL, 0, &audioSpecIn, &audioSpecOut, 0);
 	if (!audioDevice)
-		buffer = (uint8_t *)malloc(256 * CHN_CNT * sizeof(int16_t));
+		buffer = (uint8_t *)gmalloc(256 * CHN_CNT * sizeof(int16_t));
 	else
 	{
 		uint32_t bufferSize = (audioSpecOut.samples + 255) & ~255; //Aligned to 256
+#ifdef NFS_GUEST_ARENA
+		// Always use own buffer: the game can't write directly into the SDL buffer which is not in game memory
+		if (true)
+#else
 		if (linearSoundInterpolation || bufferSize != audioSpecOut.samples)
+#endif
 		{
 			bufferSize += linearSoundInterpolation ? 512 : 256;
 			bufferSize *= CHN_CNT * sizeof(int16_t);
-			buffer = (uint8_t *)malloc(bufferSize);
+			buffer = (uint8_t *)gmalloc(bufferSize);
 		}
+#ifdef NFS_GUEST_ARENA
+		if (linearSoundInterpolation && !interpSamples)
+			interpSamples = (int16_t *)gmalloc(256 * CHN_CNT * sizeof(int16_t));
+#endif
 	}
 	canGetSamples = true;
 	return 0;
@@ -135,7 +151,7 @@ REALIGN void iSNDdirectserve_(MAYBE_THIS_SINGLE)
 			unPaused = true;
 		}
 #ifdef NFS_CPP
-		fadeInOut(this);
+		CALL_GAME_FN(this, fadeInOut);
 #else
 		fadeInOut();
 #endif
@@ -153,7 +169,7 @@ REALIGN uint32_t iSNDdirectstop_(void)
 		audioDevice = 0;
 	}
 	buffer_pos = 0;
-	free(buffer);
+	gfree(buffer);
 	buffer = NULL;
 	return 0;
 }

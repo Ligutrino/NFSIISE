@@ -16,6 +16,7 @@ LOCAL_SRC_FILES := \
     ../../../../EAcsnd.c \
     ../../../../FetchTrackRecords.c \
     ../../../../Glide2x.c \
+    ../../../../GuestMemory.c \
     ../../../../Kernel32.c \
     ../../../../Timer.c \
     ../../../../User32.c \

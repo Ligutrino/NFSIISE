@@ -23,7 +23,7 @@ enum
 
 typedef struct
 {
-	void *hWnd;
+	gptr_t hWnd;
 	uint32_t uMsg;
 	uint32_t wParam;
 	uint32_t lParam;

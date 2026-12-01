@@ -271,7 +271,7 @@ typedef int32_t GrOriginLocation_t;
 
 typedef struct {
     int                size;
-    void               *lfbPtr;
+    gptr_t             lfbPtr;
     uint32_t              strideInBytes;
     GrLfbWriteMode_t   writeMode;
     GrOriginLocation_t origin;
@@ -409,7 +409,7 @@ typedef struct {
     GrLOD_t           largeLod;
     GrAspectRatio_t   aspectRatio;
     GrTextureFormat_t format;
-    void              *data;
+    gptr_t            data;
 } GrTexInfo;
 
 typedef struct

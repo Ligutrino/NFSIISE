@@ -15,7 +15,15 @@ REALIGN STDCALL int listen_wrap(int fd, int n)
 }
 REALIGN STDCALL char *inet_ntoa_wrap(struct in_addr in)
 {
+#ifdef NFS_GUEST_ARENA
+	static char *str;
+	if (!str)
+		str = (char *)gmalloc(16);
+	snprintf(str, 16, "%s", inet_ntoa(in));
+	return str;
+#else
 	return inet_ntoa(in);
+#endif
 }
 REALIGN STDCALL struct win_hostent *gethostbyname_wrap(const char *name)
 {
@@ -25,6 +33,36 @@ REALIGN STDCALL struct win_hostent *gethostbyname_wrap(const char *name)
 	struct hostent *unix_hostent = gethostbyname(name);
 	if (unix_hostent)
 	{
+#ifdef NFS_GUEST_ARENA
+		/* Copy everything into the game memory, with 32-bit pointers */
+		enum { MAX_ADDRS = 16, NAME_SIZE = 256 };
+		static struct win_hostent *w_hostent;
+		static char *w_name;
+		static gptr_t *w_aliases, *w_addr_list;
+		static uint8_t *w_addrs;
+		if (!w_hostent)
+		{
+			w_hostent = (struct win_hostent *)gcalloc(1, sizeof(struct win_hostent));
+			w_name = (char *)gmalloc(NAME_SIZE);
+			w_aliases = (gptr_t *)gcalloc(1, sizeof(gptr_t));
+			w_addr_list = (gptr_t *)gcalloc(MAX_ADDRS + 1, sizeof(gptr_t));
+			w_addrs = (uint8_t *)gmalloc(MAX_ADDRS * 16);
+		}
+		int i, addrLen = unix_hostent->h_length > 16 ? 16 : unix_hostent->h_length;
+		snprintf(w_name, NAME_SIZE, "%s", unix_hostent->h_name ? unix_hostent->h_name : "");
+		for (i = 0; i < MAX_ADDRS && unix_hostent->h_addr_list[i]; ++i)
+		{
+			memcpy(w_addrs + i * 16, unix_hostent->h_addr_list[i], addrLen);
+			w_addr_list[i] = H2G(w_addrs + i * 16);
+		}
+		w_addr_list[i] = 0;
+		w_hostent->h_name = H2G(w_name);
+		w_hostent->h_aliases = H2G(w_aliases);
+		w_hostent->h_addrtype = unix_hostent->h_addrtype;
+		w_hostent->h_length = unix_hostent->h_length;
+		w_hostent->h_addr_list = H2G(w_addr_list);
+		return w_hostent;
+#else
 		static struct win_hostent w_hostent;
 		w_hostent.h_name = unix_hostent->h_name;
 		w_hostent.h_aliases = unix_hostent->h_aliases;
@@ -32,6 +70,7 @@ REALIGN STDCALL struct win_hostent *gethostbyname_wrap(const char *name)
 		w_hostent.h_length = unix_hostent->h_length;
 		w_hostent.h_addr_list = unix_hostent->h_addr_list;
 		return &w_hostent;
+#endif
 	}
 	return NULL;
 #endif

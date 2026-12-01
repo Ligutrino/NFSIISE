@@ -54,7 +54,7 @@ typedef struct
 
 typedef struct
 {
-	const GUID *pguid;
+	gptr_t pguid;
 	uint32_t dwOfs;
 	uint32_t dwType;
 	uint32_t dwFlags;
@@ -67,7 +67,7 @@ typedef struct
 	uint32_t dwFlags;
 	uint32_t dwDataSize;
 	uint32_t dwNumObjs;
-	DIOBJECTDATAFORMAT *rgodf;
+	gptr_t rgodf;
 } DIDATAFORMAT;
 
 typedef struct
@@ -163,11 +163,11 @@ typedef struct
 	uint32_t triggerButton;
 	uint32_t triggerRepeatInterval;
 	uint32_t cAxes;
-	uint32_t *rgdwAxes;
-	uint32_t *rglDirection;
-	DIENVELOPE *envelope;
+	gptr_t rgdwAxes;
+	gptr_t rglDirection;
+	gptr_t envelope;
 	uint32_t cbTypeSpecificParams;
-	void *typeSpecificParams;
+	gptr_t typeSpecificParams;
 } DIEFFECT;
 
 typedef void DIEFFESCAPE;
