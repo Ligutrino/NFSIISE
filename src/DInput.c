@@ -206,9 +206,11 @@ static void rejectJoy(SDL_JoystickID id)
  * Open the best joystick which isn't already open at another index.
  * Devices with less than 2 axes (e.g. TV remote controls, which SDL exposes as joysticks
  * on Android TV / Google TV) are skipped, so they keep working as keyboard (arrows, Enter, Esc).
- * Accelerometer (Android) is used only if nothing better is connected.
+ * Accelerometer (Android) is used only as the first joystick and only if nothing better
+ * is connected - never as the second joystick, like in v1.4.0 (a tilted tablet would
+ * otherwise move the cursor in the menus).
  */
-static SDL_Joystick *openBestJoystick(SDL_JoystickID otherId, int32_t *sysIdx)
+static SDL_Joystick *openBestJoystick(SDL_JoystickID otherId, BOOL allowAccelerometer, int32_t *sysIdx)
 {
 	SDL_Joystick *fallback = NULL;
 	int32_t fallbackIdx = -1;
@@ -228,6 +230,11 @@ static SDL_Joystick *openBestJoystick(SDL_JoystickID otherId, int32_t *sysIdx)
 			rejectJoy(id);
 			continue;
 		}
+#endif
+
+#ifdef __ANDROID__
+		if (!allowAccelerometer && name && strcmp(name, "Android Accelerometer") == 0)
+			continue;
 #endif
 
 		SDL_Joystick *joy = SDL_JoystickOpen(i);
@@ -312,7 +319,7 @@ static void ensureJoyOpen(DirectInputDevice *dev)
 			return; // First joystick not open - don't open second joystick
 
 		int32_t sysIdx = -1;
-		dev->joy = joy = openBestJoystick(g_joyIds[1 - joyIdx], &sysIdx);
+		dev->joy = joy = openBestJoystick(g_joyIds[1 - joyIdx], joyIdx == 0, &sysIdx);
 		if (joy)
 		{
 			g_joyIds[joyIdx] = SDL_JoystickInstanceID(joy);
