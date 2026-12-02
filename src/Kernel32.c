@@ -227,7 +227,7 @@ static int threadFunction(void *data)
 	SDL_SemWait(thread->sem);
 	SDL_DestroySemaphore(thread->sem);
 #ifdef NFS_CPP
-	thread->function(thread->arg);
+	CALL_GAME_FN(thread->arg, thread->function);
 #else
 	thread->threadParameter(); //In this game thread parameter is a function address
 #endif
@@ -238,7 +238,7 @@ static int threadFunction(void *data)
 
 REALIGN STDCALL void *CreateThread_wrap(void *threadAttributes, uint32_t stackSize, THREAD_START_ROUTINE startAddress, void *parameter, uint32_t creationFlags, uint32_t *threadId)
 {
-	Thread *thread = (Thread *)malloc(sizeof(Thread));
+	Thread *thread = (Thread *)gmalloc(sizeof(Thread));
 	thread->handleType = HandleThread;
 #ifdef NFS_CPP
 	thread->function = startAddress;
@@ -336,7 +336,7 @@ REALIGN STDCALL uint32_t GetLastError_wrap(void)
 
 REALIGN STDCALL Event *CreateEventA_wrap(SECURITY_ATTRIBUTES *eventAttributes, BOOL manualReset, BOOL initialState, const char *name)
 {
-	Event *event = (Event *)malloc(sizeof(Event));
+	Event *event = (Event *)gmalloc(sizeof(Event));
 	event->handleType = HandleEvent;
 	event->manualReset = manualReset;
 	event->is_set = initialState;
@@ -354,8 +354,14 @@ REALIGN STDCALL BOOL SetEvent_wrap(Event *event)
 	}
 	return false;
 }
-REALIGN STDCALL uint32_t WaitForMultipleObjects_wrap(uint32_t count, Event *const *events, BOOL waitAll, uint32_t milliseconds)
+REALIGN STDCALL uint32_t WaitForMultipleObjects_wrap(uint32_t count, const gptr_t *eventHandles, BOOL waitAll, uint32_t milliseconds)
 {
+	Event *events[64];
+	if (count > 64)
+		count = 64;
+	uint32_t e;
+	for (e = 0; e < count; ++e)
+		events[e] = (Event *)G2H(eventHandles[e]);
 	//milliseconds always -1 or 0
 	//waitAll always false
 	uint32_t i, ret = WAIT_TIMEOUT;
@@ -421,7 +427,7 @@ static int serialPortThread(void *data)
 				break;
 			}
 		}
-		SetEvent_wrap(file->readOverlapped->hEvent);
+		SetEvent_wrap((Event *)G2H(file->readOverlapped->hEvent));
 		if (!file->pending)
 		{
 			SDL_UnlockMutex(file->mutex);
@@ -456,7 +462,7 @@ REALIGN STDCALL File *CreateFileA_wrap(const char *fileName, uint32_t desiredAcc
 	}
 	if (fd > 0)
 	{
-		file = calloc(1, sizeof(File));
+		file = gcalloc(1, sizeof(File));
 		file->handleType = HandleFile;
 		if ((file->async = !!(flagsAndAttributes & 0x40000000 /* Overlapped, async mode */)))
 			file->mutex = SDL_CreateMutex();
@@ -476,7 +482,7 @@ REALIGN STDCALL uint32_t GetFileSize_wrap(File *file, uint32_t *fileSizeHigh)
 }
 REALIGN STDCALL FileMapping *CreateFileMappingA_wrap(File *file, SECURITY_ATTRIBUTES *fileMappingAttributes, uint32_t protect, uint32_t maximumSizeHigh, uint32_t maximumSizeLow, const char *name)
 {
-	FileMapping *fileMapping = (FileMapping *)malloc(sizeof(FileMapping));
+	FileMapping *fileMapping = (FileMapping *)gmalloc(sizeof(FileMapping));
 	fileMapping->handleType = HandleFileMapping;
 	fileMapping->fd = file->fd;
 	return fileMapping;
@@ -490,7 +496,7 @@ REALIGN STDCALL void *MapViewOfFile_wrap(FileMapping *fMapping, uint32_t desired
 	{
 		off_t pos = lseek(fMapping->fd, 0, SEEK_CUR);
 		lseek(fMapping->fd, 0, SEEK_SET);
-		fileMap = malloc(size + 4);
+		fileMap = gmalloc(size + 4);
 		read(fMapping->fd, fileMap, size);
 		lseek(fMapping->fd, pos, SEEK_SET);
 	}
@@ -498,7 +504,7 @@ REALIGN STDCALL void *MapViewOfFile_wrap(FileMapping *fMapping, uint32_t desired
 }
 REALIGN STDCALL BOOL UnmapViewOfFile_wrap(const void *lpBaseAddress)
 {
-	free((void *)lpBaseAddress);
+	gfree((void *)lpBaseAddress);
 	return true;
 }
 REALIGN STDCALL BOOL FlusfileBuffers_wrap(File *file)
@@ -533,7 +539,7 @@ REALIGN STDCALL BOOL WriteFile_wrap(File *file, const void *buffer, uint32_t num
 	if (hasEvent)
 	{
 		SDL_LockMutex(event_mutex);
-		((Event *)overlapped->hEvent)->is_set = false;
+		((Event *)G2H(overlapped->hEvent))->is_set = false;
 		SDL_UnlockMutex(event_mutex);
 	}
 	*numberOfBytesWritten = write(file->fd, buffer, numberOfBytesToWrite);
@@ -541,7 +547,7 @@ REALIGN STDCALL BOOL WriteFile_wrap(File *file, const void *buffer, uint32_t num
 	if (hasEvent && ret)
 	{
 		tcdrain(file->fd);
-		SetEvent_wrap(overlapped->hEvent);
+		SetEvent_wrap((Event *)G2H(overlapped->hEvent));
 	}
 	return ret;
 }
@@ -554,7 +560,7 @@ REALIGN STDCALL BOOL ReadFile_wrap(File *file, void *buffer, uint32_t numberOfBy
 			SDL_LockMutex(file->mutex);
 
 			SDL_LockMutex(event_mutex);
-			((Event *)overlapped->hEvent)->is_set = false;
+			((Event *)G2H(overlapped->hEvent))->is_set = false;
 			SDL_UnlockMutex(event_mutex);
 
 			file->asyncReadBuffer = buffer;
@@ -626,7 +632,7 @@ REALIGN STDCALL BOOL CloseHandle_wrap(void *handle)
 		case HandleThread:
 		{
 			Thread *thread = (Thread *)handle;
-			free(thread);
+			gfree(thread);
 			return true;
 		}
 		case HandleFile:
@@ -638,28 +644,28 @@ REALIGN STDCALL BOOL CloseHandle_wrap(void *handle)
 			while (file->pending) //Cannot wait for finished, because thread is detached
 				SDL_Delay(10);
 			SDL_DestroyMutex(file->mutex);
-			free(file);
+			gfree(file);
 			return true;
 		}
 		case HandleFileMapping:
 		{
 			FileMapping *fMapping = (FileMapping *)handle;
-			free(fMapping);
+			gfree(fMapping);
 			return true;
 		}
 		case HandleEvent:
 		{
 			Event *event = (Event *)handle;
-			free(event);
+			gfree(event);
 			return true;
 		}
 	}
 	return false;
 }
 
-REALIGN STDCALL BOOL DuplicateHandle_wrap(void *hSourceProcessHandle, void *hSourceHandle, void *hTargetProcessHandle, void **lpTargetHandle, uint32_t desiredAccess, BOOL bInheritHandle, uint32_t dwOptions)
+REALIGN STDCALL BOOL DuplicateHandle_wrap(void *hSourceProcessHandle, void *hSourceHandle, void *hTargetProcessHandle, gptr_t *lpTargetHandle, uint32_t desiredAccess, BOOL bInheritHandle, uint32_t dwOptions)
 {
-	*lpTargetHandle = NULL;
+	*lpTargetHandle = (gptr_t)0;
 	return false;
 }
 
@@ -711,7 +717,7 @@ REALIGN STDCALL BOOL FindClose_wrap(FindFile *findFile)
 		if (findFile->dir)
 			closedir(findFile->dir);
 		free(findFile->filter);
-		free(findFile);
+		gfree(findFile);
 		return true;
 	}
 	return false;
@@ -727,7 +733,7 @@ REALIGN STDCALL FindFile *FindFirstFileA_wrap(const char *fileName, WIN32_FIND_D
 	if (!dir)
 		return (FindFile *)-1;
 
-	FindFile *findFile = (FindFile *)malloc(sizeof(FindFile));
+	FindFile *findFile = (FindFile *)gmalloc(sizeof(FindFile));
 	findFile->dir = dir;
 	findFile->filter = strdup(fileName);
 

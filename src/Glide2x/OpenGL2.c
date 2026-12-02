@@ -1056,7 +1056,8 @@ REALIGN STDCALL BOOL grLfbLock(GrLock_t type, GrBuffer_t buffer, GrLfbWriteMode_
 	memset(info, 0, sizeof(GrLfbInfo_t));
 	if (type == GR_LFB_WRITE_ONLY)
 	{
-		info->lfbPtr = g_lfb = (uint8_t *)malloc(640*480*2);
+		g_lfb = (uint8_t *)gmalloc(640*480*2);
+		info->lfbPtr = H2G(g_lfb);
 		info->strideInBytes = 2;
 		return true;
 	}
@@ -1065,7 +1066,7 @@ REALIGN STDCALL BOOL grLfbLock(GrLock_t type, GrBuffer_t buffer, GrLfbWriteMode_
 REALIGN STDCALL BOOL grLfbUnlock(GrLock_t type, GrBuffer_t buffer)
 {
 	//TODO Remove this
-	free(g_lfb);
+	gfree(g_lfb);
 	g_lfb = NULL;
 	return true;
 }
@@ -1146,7 +1147,7 @@ REALIGN STDCALL void grTexDownloadMipMap(GrChipID_t tmu, uint32_t startAddress, 
 	ti->fmt = info->format;
 	ti->size = 256 >> info->largeLod;
 
-	uint16_t *dataIn  = (uint16_t *)info->data;
+	uint16_t *dataIn  = (uint16_t *)G2H(info->data);
 	uint16_t *dataOut = (uint16_t *)ti->data;
 
 	drawTriangles();

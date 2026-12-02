@@ -128,7 +128,8 @@ sudo apt install gcc-multilib
 ## Compile for non-x86 CPUs:
 
 ### Information:
-* This game can run on ARM devices, also on Android. Only **32-bit little-endian** CPUs are supported.
+* This game can run on ARM devices, also on Android. Only **little-endian** CPUs are supported.
+* On **64-bit** CPUs (x86-64, arm64) the game memory is kept in a fixed address range below 2 GiB (`0x10000000`-`0x50000000`) and code addresses are mapped to 32-bit function IDs, because the game code uses 32-bit addresses.
 * The performance is a bit lower than the original assembly code.
 * May be less stable than assembly code due to possible translation bugs.
 
@@ -139,7 +140,8 @@ sudo apt install gcc-multilib
 ### Compilation:
 
 #### Linux:
-* run `./compile_nfs cpp`
+* run `./compile_nfs cpp` (32-bit build),
+* run `./compile_nfs cpp64` (native 64-bit build).
 
 #### Android:
 * install SDK and NDK for chosen SDL2 version,

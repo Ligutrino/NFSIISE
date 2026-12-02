@@ -71,7 +71,7 @@ void exit_func(void)
 		timerID = SDL_AddTimer(2500, watchdogTimer, NULL);
 #ifdef NFS_CPP
 		extern void *main_game_thread;
-		atExitProcedures[i](main_game_thread);
+		CALL_GAME_FN(main_game_thread, atExitProcedures[i]);
 #else
 		atExitProcedures[i]();
 #endif
@@ -916,7 +916,11 @@ REALIGN STDCALL SDL_Window *WrapperCreateWindow(WindowProc windowProc)
 
 	wndProc = windowProc;
 
+#ifdef NFS_GUEST_ARENA
+	return (SDL_Window *)1; // The game only needs a non-NULL window handle (it must fit in 32 bits)
+#else
 	return sdlWin;
+#endif
 }
 
 REALIGN int32_t SDL_NumJoysticks_wrap(void)
@@ -953,36 +957,159 @@ REALIGN void SDL_Delay_wrap(uint32_t ms)
 	SDL_Delay(ms);
 }
 
+#ifdef NFS_GUEST_ARENA
+/* The game passes "va_list" as a pointer to 32-bit arguments on its stack */
+REALIGN int32_t vsprintf_wrap(char *s, const char *fmt, gptr_t arg)
+{
+	const uint8_t *args = (const uint8_t *)G2H(arg);
+	char spec[32];
+	char *out = s;
+	while (*fmt)
+	{
+		if (*fmt != '%')
+		{
+			*out++ = *fmt++;
+			continue;
+		}
+		if (fmt[1] == '%')
+		{
+			*out++ = '%';
+			fmt += 2;
+			continue;
+		}
+
+		// Copy one conversion specification
+		size_t len = 1;
+		BOOL isLong = false, isDouble = false, isString = false, isPtr = false;
+		BOOL done = false;
+		spec[0] = '%';
+		++fmt;
+		while (*fmt && !done && len < sizeof spec - 2)
+		{
+			const char c = *fmt++;
+			switch (c)
+			{
+				case '*':
+				{
+					int32_t v;
+					memcpy(&v, args, 4);
+					args += 4;
+					len += snprintf(spec + len, sizeof spec - len, "%d", v);
+					continue;
+				}
+				case 'l':
+					isLong = true;
+					continue; // "long" is 32-bit in the game
+				case 'h':
+				case 'L':
+				case 'q':
+				case 'j':
+				case 'z':
+				case 't':
+					if (c == 'L' || c == 'q')
+						isLong = true;
+					if (c == 'h')
+						spec[len++] = c;
+					continue;
+				case 'f': case 'F': case 'e': case 'E': case 'g': case 'G': case 'a': case 'A':
+					isDouble = true;
+					done = true;
+					break;
+				case 's':
+					isString = true;
+					done = true;
+					break;
+				case 'p': case 'n':
+					isPtr = true;
+					done = true;
+					break;
+				case 'd': case 'i': case 'u': case 'x': case 'X': case 'o': case 'c':
+					done = true;
+					break;
+			}
+			spec[len++] = c;
+		}
+		spec[len] = '\0';
+
+		if (isDouble)
+		{
+			double v;
+			memcpy(&v, args, 8);
+			args += 8;
+			out += sprintf(out, spec, v);
+		}
+		else if (isString)
+		{
+			gptr_t v;
+			memcpy(&v, args, 4);
+			args += 4;
+			out += sprintf(out, spec, (const char *)G2H(v));
+		}
+		else if (isPtr)
+		{
+			uint32_t v;
+			memcpy(&v, args, 4);
+			args += 4;
+			spec[len - 1] = 'X';
+			out += sprintf(out, spec, v);
+		}
+		else
+		{
+			int32_t v;
+			memcpy(&v, args, 4);
+			args += 4;
+			(void)isLong;
+			out += sprintf(out, spec, v);
+		}
+	}
+	*out = '\0';
+	return out - s;
+}
+#else
 REALIGN int32_t vsprintf_wrap(char *s, const char *fmt, va_list arg)
 {
 	return vsprintf(s, fmt, arg);
 }
-REALIGN int32_t fscanf_wrap(FILE *f, const char *fmt, ...)
+#endif
+#ifdef NFS_GUEST_ARENA
+	/* FILE pointers are kept in small boxes in game memory, so the game can store them */
+	#define GAME_FILE(f) (*(FILE **)(f))
+#else
+	#define GAME_FILE(f) ((FILE *)(f))
+#endif
+REALIGN int32_t fscanf_wrap(void *f, const char *fmt, ...)
 {
 	int ret;
 	va_list arg;
 	va_start(arg, fmt);
-	ret = vfscanf(f, fmt, arg);
+	ret = vfscanf(GAME_FILE(f), fmt, arg);
 	va_end(arg);
 	return ret;
 }
-REALIGN int32_t fclose_wrap(FILE *f)
+REALIGN int32_t fclose_wrap(void *f)
 {
-	return fclose(f);
+	int ret = fclose(GAME_FILE(f));
+#ifdef NFS_GUEST_ARENA
+	gfree(f);
+#endif
+	return ret;
 }
 REALIGN void *calloc_wrap(size_t num, size_t size)
 {
-	return calloc(num, size);
+	return gcalloc((uint32_t)num, (uint32_t)size);
 }
 REALIGN void *malloc_wrap(size_t num)
 {
-	return malloc(num);
+	return gmalloc((uint32_t)num);
 }
 REALIGN void free_wrap(void *ptr)
 {
-	free(ptr);
+	gfree(ptr);
 }
-REALIGN time_t time_wrap(time_t *timer)
+REALIGN int32_t time_wrap(int32_t *timer)
 {
-	return time(timer);
+	const int32_t t = (int32_t)time(NULL); // The game uses 32-bit "time_t"
+	if (timer)
+		*timer = t;
+	return t;
 }

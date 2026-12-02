@@ -41,8 +41,8 @@
 			};
 		};
 		uint32_t pageSize;
-		void *minimumApplicationAddress;
-		void *maximumApplicationAddress;
+		gptr_t minimumApplicationAddress;
+		gptr_t maximumApplicationAddress;
 		uint32_t activeProcessorMask;
 		uint32_t numberOfProcessors;
 		uint32_t processorType;
@@ -51,12 +51,20 @@
 		uint16_t processorRevision;
 	} SYSTEM_INFO;
 
+#ifdef NFS_GUEST_ARENA
+	typedef struct __attribute__((packed))
+	{
+		SDL_mutex *mutex; // 64-bit pointer, the structure has 24 bytes like in Win32
+		uint32_t reserved[4];
+	} CRITICAL_SECTION;
+#else
 	typedef struct
 	{
 		void *reserved1, *reserved2, *reserved3;
 		SDL_mutex *mutex;
 		void *reserved4, *reserved5;
 	} CRITICAL_SECTION;
+#endif
 
 	typedef struct
 	{
@@ -69,9 +77,9 @@
 				uint32_t Offset;
 				uint32_t OffsetHigh;
 			};
-			void *Pointer;
+			gptr_t Pointer;
 		};
-		void *hEvent;
+		gptr_t hEvent;
 	} OVERLAPPED;
 
 	typedef struct

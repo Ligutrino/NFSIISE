@@ -24,11 +24,11 @@
 
 	struct win_hostent
 	{
-		char *h_name;
-		char **h_aliases;
+		gptr_t h_name;
+		gptr_t h_aliases;
 		int16_t h_addrtype;
 		int16_t h_length;
-		char **h_addr_list;
+		gptr_t h_addr_list;
 	};
 #else
 	#include <winsock2.h>

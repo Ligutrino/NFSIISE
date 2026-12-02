@@ -10,12 +10,12 @@ typedef void Event;
 STDCALL BOOL SetEvent_wrap(Event *event);
 
 #ifdef NFS_CPP
-	extern Event **dword_4DDA70, **dword_5637CC, **dword_5637D8;
+	extern gptr_t *dword_4DDA70, *dword_5637CC, *dword_5637D8;
 	extern uint32_t *dword_4DB1B0, *dword_5637A0;
 
-	#define dword_4DDA70 (*dword_4DDA70)
-	#define dword_5637CC (*dword_5637CC)
-	#define dword_5637D8 (*dword_5637D8)
+	#define dword_4DDA70 ((Event *)G2H(*dword_4DDA70))
+	#define dword_5637CC ((Event *)G2H(*dword_5637CC))
+	#define dword_5637D8 ((Event *)G2H(*dword_5637D8))
 	#define dword_4DB1B0 (*dword_4DB1B0)
 	#define dword_5637A0 (*dword_5637A0)
 #else

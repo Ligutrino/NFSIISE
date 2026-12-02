@@ -62,7 +62,9 @@ function compile_x86
 
 function compile_cpp
 {
-	if [ $(uname -m) == "x86_64" ]; then
+	if [[ $BUILD == "cpp64" ]]; then
+		CPU_FLAGS="" # Native 64-bit build: game memory is kept in a low 32-bit address range
+	elif [ $(uname -m) == "x86_64" ]; then
 		CPU_FLAGS="-m32"
 	fi
 
@@ -100,7 +102,7 @@ while (( $# > 0 ))
 do
 	key=$1
 	case $key in
-		cpp|android)
+		cpp|cpp64|android)
 			BUILD=$key
 		;;
 		debug)
@@ -143,7 +145,7 @@ if [[ $BUILD != "android" ]]; then
 	fi
 fi
 
-if [[ $BUILD == "cpp" ]]; then
+if [[ $BUILD == "cpp" || $BUILD == "cpp64" ]]; then
 	if [[ $OS == "Darwin" ]]; then
 		echo "C++ translation is not supported on macOS"
 		exit 1

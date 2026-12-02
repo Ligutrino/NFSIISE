@@ -61,7 +61,12 @@ static uint32_t tapEnterTimerCallback(uint32_t interval, void *param)
 	void wrap_stdcall4(void *this, void *func, void *arg0, int32_t arg1, int32_t arg2, int32_t arg3);
 
 	#define wndProc(a,b,c,d) \
-		wrap_stdcall4(this, wndProc, a, b, c, d);
+		wrap_stdcall4(this, wndProc, GAME_HWND(a), b, c, d);
+	#ifdef NFS_GUEST_ARENA
+		#define GAME_HWND(a) ((void *)1)
+	#else
+		#define GAME_HWND(a) (a)
+	#endif
 #endif
 
 static SDL_TimerID timerID;
@@ -380,8 +385,8 @@ REALIGN STDCALL BOOL GetMessageA_wrap(MSG *msg, void *hWnd, uint32_t wMsgFilterM
 						msg->uMsg = WM_KEYDOWN;
 						if (isWMChar)
 						{
-							event2.user.data1 = (void *)msg->wParam;
-							event2.user.data2 = (void *)msg->lParam;
+							event2.user.data1 = (void *)(uintptr_t)msg->wParam;
+							event2.user.data2 = (void *)(uintptr_t)msg->lParam;
 							SDL_PushEvent(&event2);
 						}
 					}
@@ -397,8 +402,8 @@ REALIGN STDCALL BOOL GetMessageA_wrap(MSG *msg, void *hWnd, uint32_t wMsgFilterM
 				} break;
 				case WM_CHR_SDL:
 					msg->uMsg = WM_CHAR;
-					msg->wParam = (uint32_t)event.user.data1;
-					msg->lParam = (uint32_t)event.user.data2;
+					msg->wParam = (uint32_t)(uintptr_t)event.user.data1;
+					msg->lParam = (uint32_t)(uintptr_t)event.user.data2;
 					break;
 				case SDL_FINGERDOWN:
 				{
