@@ -4,7 +4,9 @@ include $(CLEAR_VARS)
 
 LOCAL_MODULE := main
 
-LOCAL_CFLAGS   := -DNDEBUG -O3 -std=gnu89 -DGLES2 -DNFS_CPP -Wno-int-conversion -Wno-incompatible-function-pointer-types -flto
+ANDROID_BUILD_NUMBER := $(shell tr -dc '0-9' < $(LOCAL_PATH)/../../../android-version)
+
+LOCAL_CFLAGS   := -DANDROID_BUILD_NUMBER=$(ANDROID_BUILD_NUMBER) -DNDEBUG -O3 -std=gnu89 -DGLES2 -DNFS_CPP -Wno-int-conversion -Wno-incompatible-function-pointer-types -flto
 LOCAL_CPPFLAGS := -std=c++14 -fno-rtti -fno-exceptions -Wno-c++11-narrowing
 LOCAL_LDFLAGS  := -fuse-ld=lld
 

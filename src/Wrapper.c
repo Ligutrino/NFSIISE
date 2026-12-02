@@ -500,7 +500,11 @@ static void initializeSDL2()
 #else
 	extern const char binaryGameVersion;
 #endif
+#ifdef ANDROID_BUILD_NUMBER
+	printf("%s\n  Wrapper v%s-android.%d\n  Game    v%s\n  OpenGL  ", title, WRAPPER_VERSION, ANDROID_BUILD_NUMBER, &binaryGameVersion);
+#else
 	printf("%s\n  Wrapper v%s\n  Game    v%s\n  OpenGL  ", title, WRAPPER_VERSION, &binaryGameVersion);
+#endif
 #if defined(OPENGL1X)
 	puts("1");
 #elif defined(GLES2)

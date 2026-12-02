@@ -35,7 +35,13 @@ jobs:
           export ANDROID_HOME="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           ./compile_nfs android
 
+      - name: APK version
+        run: |
+          N=$(tr -dc '0-9' < src/Android/android-version)
+          W=$(grep WRAPPER_VERSION src/Version | cut -d'"' -f2)
+          echo "APK_VERSION=$W-android.$N" >> "$GITHUB_ENV"
+
       - uses: actions/upload-artifact@v4
         with:
-          name: nfs2se-android-armeabi-v7a
+          name: nfs2se-${{ env.APK_VERSION }}-armeabi-v7a
           path: src/Android/app/build/outputs/apk/debug/app-debug.apk
