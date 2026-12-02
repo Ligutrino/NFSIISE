@@ -40,6 +40,7 @@ enum
 	C_GEARDOWN,
 	C_PAUSE,
 	C_CAMERA,
+	C_STEERMODE, /* Wheel / tilt switch, only with an accelerometer */
 	C_COUNT
 };
 
@@ -76,6 +77,7 @@ static Finger g_fingers[MAX_FINGERS];
 static BOOL g_fingersInit;
 
 static SDL_Joystick *g_virtJoy, *g_accelJoy;
+static volatile BOOL g_accelAvailable;
 
 extern int32_t winWidth, winHeight;
 
@@ -136,12 +138,19 @@ static void computeLayout(int32_t w, int32_t h, Layout *l)
 
 	r = 32.0f * u;
 	cy = 52.0f * u;
-	cx = w / 2.0f - 40.0f * u;
+	cx = w / 2.0f;
 	l->rects[C_PAUSE].x0 = cx - r; l->rects[C_PAUSE].x1 = cx + r;
 	l->rects[C_PAUSE].y0 = cy - r; l->rects[C_PAUSE].y1 = cy + r;
-	cx = w / 2.0f + 40.0f * u;
-	l->rects[C_CAMERA].x0 = cx - r; l->rects[C_CAMERA].x1 = cx + r;
-	l->rects[C_CAMERA].y0 = cy - r; l->rects[C_CAMERA].y1 = cy + r;
+
+	l->rects[C_CAMERA].x0 = w - 196.0f * u;
+	l->rects[C_CAMERA].x1 = w - 36.0f * u;
+	l->rects[C_CAMERA].y0 = h - 468.0f * u;
+	l->rects[C_CAMERA].y1 = h - 396.0f * u;
+
+	l->rects[C_STEERMODE].x0 = 24.0f * u;
+	l->rects[C_STEERMODE].x1 = 184.0f * u;
+	l->rects[C_STEERMODE].y0 = 20.0f * u;
+	l->rects[C_STEERMODE].y1 = 84.0f * u;
 }
 
 static BOOL inRect(const Rect *r, float x, float y, float margin)
@@ -157,6 +166,8 @@ static int32_t hitTest(const Layout *l, float x, float y, BOOL pedalsOnly)
 	for (i = C_GAS; i < C_COUNT; ++i)
 	{
 		if (pedalsOnly && i != C_GAS && i != C_BRAKE && i != C_HANDBRAKE)
+			continue;
+		if (i == C_STEERMODE && !g_accelAvailable)
 			continue;
 		if (inRect(&l->rects[i], x, y, margin))
 			return i;
@@ -176,7 +187,18 @@ static int32_t hitTest(const Layout *l, float x, float y, BOOL pedalsOnly)
 
 static BOOL overlayVisible(void)
 {
-	return g_mode != 0 && g_touchSeen && !g_hiddenByKey && !dinputRealJoystickOpen() && dinputInRaceOrControlAssign();
+	static volatile int32_t lastState = -1;
+	const BOOL realPad = dinputRealJoystickOpen();
+	const BOOL race = dinputInRaceOrControlAssign();
+	const int32_t state = (g_touchSeen << 0) | (g_hiddenByKey << 1) | (realPad << 2) | (race << 3);
+	const BOOL visible = g_mode != 0 && g_touchSeen && !g_hiddenByKey && !realPad && race;
+	if (state != lastState && g_mode != 0)
+	{
+		lastState = state;
+		printf("Touch controls: %s (touched: %d, hidden by key: %d, gamepad: %d, race: %d)\n", visible ? "shown" : "hidden", g_touchSeen, g_hiddenByKey, realPad, race);
+		fflush(stdout);
+	}
+	return visible;
 }
 
 /* Steering */
@@ -243,10 +265,78 @@ static void SDLCALL virtualJoystickUpdate(void *userdata)
 	}
 }
 
+static void openAccelerometer(void)
+{
+	int32_t i, n;
+	if (g_accelJoy)
+		return;
+	n = SDL_NumJoysticks();
+	for (i = 0; i < n; ++i)
+	{
+		const char *name = SDL_JoystickNameForIndex(i);
+		if (name && strcmp(name, ACCELEROMETER_NAME) == 0)
+		{
+			g_accelJoy = SDL_JoystickOpen(i);
+			break;
+		}
+	}
+	g_accelAvailable = (g_accelJoy != NULL);
+	printf("Touch controls: accelerometer %s\n", g_accelAvailable ? "available" : "not found"); fflush(stdout);
+}
+
+/* The wheel / tilt switch is remembered in the app's internal storage, it overrides TouchSteering */
+static const char *steeringFilePath(void)
+{
+	static char path[512];
+	if (!path[0])
+	{
+		const char *dir = SDL_AndroidGetInternalStoragePath();
+		if (!dir)
+			return NULL;
+		SDL_snprintf(path, sizeof path, "%s/touch-steering", dir);
+	}
+	return path;
+}
+static void loadSteeringChoice(void)
+{
+	const char *path = steeringFilePath();
+	FILE *f = path ? fopen(path, "r") : NULL;
+	char buf[16] = {0};
+	if (!f)
+		return;
+	if (fgets(buf, sizeof buf, f))
+	{
+		if (!strncmp(buf, "tilt", 4))
+			g_tiltSteering = true;
+		else if (!strncmp(buf, "wheel", 5))
+			g_tiltSteering = false;
+	}
+	fclose(f);
+}
+static void saveSteeringChoice(void)
+{
+	const char *path = steeringFilePath();
+	FILE *f = path ? fopen(path, "w") : NULL;
+	if (!f)
+		return;
+	fputs(g_tiltSteering ? "tilt\n" : "wheel\n", f);
+	fclose(f);
+}
+
+static void toggleSteering(void)
+{
+	g_tiltSteering = !g_tiltSteering;
+	g_wheelSteer = 0.0f;
+	if (g_tiltSteering)
+		openAccelerometer();
+	saveSteeringChoice();
+	printf("Touch controls: steering switched to %s\n", g_tiltSteering ? "tilt" : "wheel"); fflush(stdout);
+}
+
 static void attachVirtualJoystick(void)
 {
 	SDL_VirtualJoystickDesc desc;
-	int32_t idx, i, n;
+	int32_t idx;
 
 	if (g_virtJoy || !SDL_WasInit(SDL_INIT_JOYSTICK))
 		return;
@@ -273,23 +363,9 @@ static void attachVirtualJoystick(void)
 	}
 	printf("Touch controls: virtual joystick created (%s steering)\n", g_tiltSteering ? "tilt" : "wheel"); fflush(stdout);
 
-	if (g_tiltSteering)
-	{
-		n = SDL_NumJoysticks();
-		for (i = 0; i < n; ++i)
-		{
-			const char *name = SDL_JoystickNameForIndex(i);
-			if (name && strcmp(name, ACCELEROMETER_NAME) == 0)
-			{
-				g_accelJoy = SDL_JoystickOpen(i);
-				break;
-			}
-		}
-		if (!g_accelJoy)
-		{
-			printf("Touch controls: accelerometer not found, tilt steering disabled\n"); fflush(stdout);
-		}
-	}
+	openAccelerometer();
+	if (g_tiltSteering && !g_accelAvailable)
+		g_tiltSteering = false;
 }
 
 /* Input (main thread) */
@@ -307,8 +383,13 @@ static void pushBackKey(BOOL pressed)
 
 static void pressCtrl(int32_t ctrl)
 {
-	if (g_pressed[ctrl]++ == 0 && ctrl == C_PAUSE)
-		pushBackKey(true);
+	if (g_pressed[ctrl]++ == 0)
+	{
+		if (ctrl == C_PAUSE)
+			pushBackKey(true);
+		else if (ctrl == C_STEERMODE)
+			toggleSteering();
+	}
 }
 static void releaseCtrl(int32_t ctrl)
 {
@@ -487,8 +568,11 @@ BOOL touchControlsParseConf(const char *line)
 
 void touchControlsConfLoaded(void)
 {
-	if (g_mode != 0 && g_tiltSteering)
+	if (g_mode != 0)
+	{
 		SDL_SetHint(SDL_HINT_ACCELEROMETER_AS_JOYSTICK, "1"); /* Needed for tilt steering, DInput.c doesn't use it as a game joystick */
+		loadSteeringChoice();
+	}
 	if (g_tiltDeadzone >= g_tiltSensitivity)
 		g_tiltDeadzone = g_tiltSensitivity - 1;
 	printf("Touch controls: %s, steering: %s, opacity: %d%%, scale: %d%%, buttons: %d,%d,%d,%d\n",
@@ -602,6 +686,7 @@ static const struct
 	{'D', {0x1E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1E}},
 	{'E', {0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F}},
 	{'F', {0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10}},
+	{'I', {0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E}},
 	{'L', {0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F}},
 	{'M', {0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11}},
 	{'N', {0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11}},
@@ -609,6 +694,7 @@ static const struct
 	{'R', {0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11}},
 	{'S', {0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E}},
 	{'T', {0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04}},
+	{'V', {0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04}},
 	{'Y', {0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04}},
 };
 
@@ -808,7 +894,7 @@ static void paintPedal(Canvas *c, int32_t ctrl, BOOL on, float u)
 		case C_GAS:
 			paintRoundRect(c, cx, cy, hw, hh, 28.0f * u, 0.0f, on ? g_colBgOn : g_colBg);
 			paintRoundRect(c, cx, cy, hw, hh, 28.0f * u, 2.0f * u, g_colBorder);
-			paintText(c, "ACELERAR", cx, cy, 2.4f * u, fg);
+			paintText(c, "ACELERAR", cx, cy, 2.5f * u, fg);
 			break;
 		case C_BRAKE:
 			paintRoundRect(c, cx, cy, hw, hh, 24.0f * u, 0.0f, on ? g_colBgOn : g_colBg);
@@ -821,6 +907,17 @@ static void paintPedal(Canvas *c, int32_t ctrl, BOOL on, float u)
 			paintRoundRect(c, cx, cy, hw, hh, 18.0f * u, 2.0f * u, g_colBorder);
 			paintText(c, "FRENO", cx, cy - 10.0f * u, 2.2f * u, fg);
 			paintText(c, "DE MANO", cx, cy + 10.0f * u, 2.2f * u, fg);
+			break;
+		case C_CAMERA:
+			paintRoundRect(c, cx, cy, hw, hh, 18.0f * u, 0.0f, on ? g_colBgOn : g_colBg);
+			paintRoundRect(c, cx, cy, hw, hh, 18.0f * u, 2.0f * u, g_colBorder);
+			paintText(c, "VISTA", cx, cy, 3.0f * u, fg);
+			break;
+		case C_STEERMODE:
+			/* "on" is the tilt mode here */
+			paintRoundRect(c, cx, cy, hw, hh, hh, 0.0f, g_colBg);
+			paintRoundRect(c, cx, cy, hw, hh, hh, 2.0f * u, g_colBorder);
+			paintText(c, on ? "INCLINAR" : "VOLANTE", cx, cy, 2.2f * u, g_colText);
 			break;
 	}
 }
@@ -871,7 +968,7 @@ static void createTextures(const Layout *l)
 		for (on = 0; on < 2; ++on)
 		{
 			c = newCanvas(r->x1 - r->x0, r->y1 - r->y0);
-			if (ctrl == C_GAS || ctrl == C_BRAKE || ctrl == C_HANDBRAKE)
+			if (ctrl == C_GAS || ctrl == C_BRAKE || ctrl == C_HANDBRAKE || ctrl == C_CAMERA || ctrl == C_STEERMODE)
 				paintPedal(&c, ctrl, on, u);
 			else
 				paintRoundButton(&c, ctrl, on, u);
@@ -971,7 +1068,9 @@ void touchControlsRender(int32_t width, int32_t height)
 	for (ctrl = C_GAS; ctrl < C_COUNT; ++ctrl)
 	{
 		const Rect *r = &l.rects[ctrl];
-		const int32_t on = g_pressed[ctrl] > 0;
+		const int32_t on = (ctrl == C_STEERMODE) ? g_tiltSteering : (g_pressed[ctrl] > 0);
+		if (ctrl == C_STEERMODE && !g_accelAvailable)
+			continue;
 		drawRect(g_tex[T_BUTTONS + (ctrl - C_GAS) * 2 + on], r->x0, r->y0, r->x0 + ceilf(r->x1 - r->x0), r->y0 + ceilf(r->y1 - r->y0), alpha);
 	}
 

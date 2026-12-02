@@ -941,7 +941,7 @@ MAYBE_STATIC REALIGN STDCALL uint32_t GetDeviceState(DirectInputDevice **this, u
 		printf("[joy %d] game axes:", joyIdx);
 		for (i = 0; i < 8; ++i)
 			printf(" %d", joyState->axes[i]);
-		printf(" (%s)\n", (isGameThread || delayButtons || (numHats <= 0 && !joystickDisableAxesInMenu)) ? "axes on" : "axes off in menu");
+		printf(" (%s, %s thread)\n", (isGameThread || delayButtons || (numHats <= 0 && !joystickDisableAxesInMenu)) ? "axes on" : "axes off in menu", isGameThread ? "game" : "main");
 		fflush(stdout);
 	}
 
