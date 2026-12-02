@@ -218,8 +218,11 @@ static int32_t hitTest(const Layout *l, float x, float y, BOOL pedalsOnly)
 #define OVERLAY_PAUSE 2
 
 
-/* The game polls the joystick from its own thread both in the race and in the pause menu,
- * but evaluates the driving controls (processAxes) only during the race */
+/* The game polls the joystick from its own thread both in the race and in the pause menu, and nothing
+ * the wrapper sees tells them apart. So the pause is followed here: Escape / Back during the race opens it,
+ * Escape / Back or Enter (also a tap on the screen) closes it, and leaving the race resets it. */
+static volatile BOOL g_paused;
+
 /* 0 - hidden, OVERLAY_RACE - all controls, OVERLAY_PAUSE - only pause and the wheel / tilt switch */
 static int32_t overlayVisible(void)
 {
@@ -227,7 +230,9 @@ static int32_t overlayVisible(void)
 	const BOOL realPad = dinputRealJoystickOpen();
 	const int32_t polls = dinputGamePollState();
 	BOOL race, paused;
-	race = (polls & 6) != 0;
+	if (!(polls & 5))
+		g_paused = false;
+	race = (polls & 4) || ((polls & 1) && !g_paused);
 	paused = !race && (polls & 1);
 	const int32_t state = (g_touchSeen << 0) | (g_hiddenByKey << 1) | (realPad << 2) | (race << 3) | (paused << 4) | (polls << 5);
 	const int32_t visible = (g_mode != 0 && g_touchSeen && !g_hiddenByKey && !realPad) ? (race ? OVERLAY_RACE : paused ? OVERLAY_PAUSE : 0) : 0;
@@ -571,6 +576,15 @@ BOOL touchControlsHandleFinger(const SDL_Event *event)
 
 void touchControlsKeyDown(const SDL_Event *event)
 {
+	if (!event->key.repeat)
+	{
+		const SDL_Keycode sym = event->key.keysym.sym;
+		if (sym == SDLK_AC_BACK || sym == SDLK_ESCAPE)
+			g_paused = !g_paused && (dinputGamePollState() & 1);
+		else if (sym == SDLK_RETURN || sym == SDLK_KP_ENTER)
+			g_paused = false;
+	}
+
 	/* A physical key (not Android Back, not a key simulated by the wrapper) hides the controls until the next touch */
 	if (event->key.windowID != 0 && event->key.keysym.sym != SDLK_AC_BACK && !event->key.repeat)
 	{
