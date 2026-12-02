@@ -61,6 +61,27 @@
 #	Specify which button on second joystick will be used as F12 key (car reset, see above)
 #AccelerometerAsJoystick:
 #	Use accelerometer on Android as 3-axis joystick if no other joystick is connected (1 - use, default)
+#	Not used as a game joystick when "TouchControls" is enabled
+#TouchControls (Android):
+#	0 - Disabled
+#	1 - On-screen controls during the race when the screen was touched and no gamepad is connected (default)
+#	    The controls work as a joystick (configure it in the game controls menu: steering - axis 0,
+#	    brake - axis 4, gas - axis 5, like the triggers of a gamepad), a key press hides them until the next touch
+#TouchSteering (Android):
+#	wheel - Half steering wheel moved with the thumb (default)
+#	tilt  - Tilt the device like a steering wheel
+#TouchOpacity (Android):
+#	Opacity of the on-screen controls in percent (default: 80)
+#TouchScale (Android):
+#	Size of the on-screen controls in percent (default: 100)
+#TouchButtons (Android):
+#	Joystick buttons for handbrake, gear up, gear down and camera (default: 0,10,9,3, like A, RB, LB, Y on a gamepad)
+#TiltSensitivity (Android):
+#	Tilt in degrees for full steering (default: 25)
+#TiltDeadzone (Android):
+#	Tilt in degrees ignored around the center (default: 2)
+#TiltInvert (Android):
+#	1 - Invert tilt steering direction
 #LinearSoundInterpolation:
 #	0 - Original samplerate - 22050Hz (system-dependent resampling, default)
 #	1 - Linear interpolated sound to 44100Hz (forced artificial highs)
@@ -92,6 +113,14 @@ Joystick1EscButton=-1
 Joystick0ResetButton=-1
 Joystick1ResetButton=-1
 AccelerometerAsJoystick=1
+TouchControls=1
+TouchSteering=wheel
+TouchOpacity=80
+TouchScale=100
+TouchButtons=0,10,9,3
+TiltSensitivity=25
+TiltDeadzone=2
+TiltInvert=0
 LinearSoundInterpolation=0
 Port1=1030
 Port2=1029

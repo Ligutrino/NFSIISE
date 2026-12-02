@@ -1,0 +1,1008 @@
+// SPDX-License-Identifier: MIT
+
+/*
+ * On-screen touch controls for Android (race only).
+ *
+ * The controls feed a virtual SDL joystick, which DInput.c opens as the first
+ * joystick when no real gamepad is connected. Its layout mimics a gamepad on
+ * Android, so the in-game joystick configuration of a real gamepad also works:
+ *   axis 0 - steering (half wheel or tilt), axis 4 - brake (L trigger), axis 5 - gas (R trigger)
+ *   buttons - handbrake, gear up, gear down, camera (configurable, see TouchButtons)
+ * Pause sends the Android Back key (Escape).
+ *
+ * The controls are visible when the screen was touched, no real gamepad is open,
+ * no physical key was pressed since the last touch and the game is racing
+ * (or waiting for a control in the controls menu).
+ */
+
+#include "TouchControls.h"
+
+#ifdef __ANDROID__
+
+#include <SDL2/SDL.h>
+#include <SDL2/SDL_opengles2.h>
+
+#include <string.h>
+#include <strings.h>
+#include <math.h>
+
+#define ACCELEROMETER_NAME "Android Accelerometer"
+#define WHEEL_MAX_DEG 80.0f
+#define MAX_FINGERS 10
+
+enum
+{
+	C_WHEEL,
+	C_GAS,
+	C_BRAKE,
+	C_HANDBRAKE,
+	C_GEARUP,
+	C_GEARDOWN,
+	C_PAUSE,
+	C_CAMERA,
+	C_COUNT
+};
+
+enum
+{
+	B_HANDBRAKE,
+	B_GEARUP,
+	B_GEARDOWN,
+	B_CAMERA,
+	B_COUNT
+};
+
+/* Configuration */
+static int32_t g_mode = 1; /* 0 - disabled, 1 - auto */
+static BOOL g_tiltSteering = false;
+static int32_t g_opacity = 80;
+static int32_t g_scale = 100;
+static int32_t g_tiltSensitivity = 25;
+static int32_t g_tiltDeadzone = 2;
+static BOOL g_tiltInvert = false;
+static int32_t g_buttons[B_COUNT] = {0, 10, 9, 3};
+
+/* State, written by the main thread, read by the game thread */
+static volatile BOOL g_touchSeen, g_hiddenByKey;
+static volatile float g_wheelSteer;
+static volatile int32_t g_pressed[C_COUNT];
+
+typedef struct
+{
+	SDL_FingerID id;
+	int32_t ctrl; /* -1 - free */
+} Finger;
+static Finger g_fingers[MAX_FINGERS];
+static BOOL g_fingersInit;
+
+static SDL_Joystick *g_virtJoy, *g_accelJoy;
+
+extern int32_t winWidth, winHeight;
+
+/* Layout (window pixels, origin top-left) */
+
+typedef struct
+{
+	float x0, y0, x1, y1;
+} Rect;
+typedef struct
+{
+	float u;
+	float wheelX, wheelY, wheelOuter, wheelInner, wheelKnobOrbit, wheelKnob;
+	Rect rects[C_COUNT]; /* Wheel: bounding box of the drawn ring */
+} Layout;
+
+static void computeLayout(int32_t w, int32_t h, Layout *l)
+{
+	const float u = SDL_min(w, h) / 800.0f * g_scale / 100.0f;
+	float cx, cy, r;
+
+	l->u = u;
+
+	l->wheelX = 208.0f * u;
+	l->wheelY = h - 34.0f * u;
+	l->wheelOuter = 170.0f * u;
+	l->wheelInner = 90.0f * u;
+	l->wheelKnobOrbit = 130.0f * u;
+	l->wheelKnob = 32.0f * u;
+	l->rects[C_WHEEL].x0 = l->wheelX - l->wheelOuter - 4.0f * u;
+	l->rects[C_WHEEL].x1 = l->wheelX + l->wheelOuter + 4.0f * u;
+	l->rects[C_WHEEL].y0 = l->wheelY - l->wheelOuter - 4.0f * u;
+	l->rects[C_WHEEL].y1 = l->wheelY + 18.0f * u;
+
+	l->rects[C_GAS].x0 = w - 196.0f * u;
+	l->rects[C_GAS].x1 = w - 36.0f * u;
+	l->rects[C_GAS].y0 = h - 276.0f * u;
+	l->rects[C_GAS].y1 = h - 36.0f * u;
+
+	l->rects[C_BRAKE].x0 = w - 356.0f * u;
+	l->rects[C_BRAKE].x1 = w - 216.0f * u;
+	l->rects[C_BRAKE].y0 = h - 206.0f * u;
+	l->rects[C_BRAKE].y1 = h - 36.0f * u;
+
+	l->rects[C_HANDBRAKE].x0 = w - 196.0f * u;
+	l->rects[C_HANDBRAKE].x1 = w - 36.0f * u;
+	l->rects[C_HANDBRAKE].y0 = h - 372.0f * u;
+	l->rects[C_HANDBRAKE].y1 = h - 300.0f * u;
+
+	r = 36.0f * u;
+	cx = 80.0f * u;
+	cy = h - 394.0f * u;
+	l->rects[C_GEARUP].x0 = cx - r; l->rects[C_GEARUP].x1 = cx + r;
+	l->rects[C_GEARUP].y0 = cy - r; l->rects[C_GEARUP].y1 = cy + r;
+	cy = h - 286.0f * u;
+	l->rects[C_GEARDOWN].x0 = cx - r; l->rects[C_GEARDOWN].x1 = cx + r;
+	l->rects[C_GEARDOWN].y0 = cy - r; l->rects[C_GEARDOWN].y1 = cy + r;
+
+	r = 32.0f * u;
+	cy = 52.0f * u;
+	cx = w / 2.0f - 40.0f * u;
+	l->rects[C_PAUSE].x0 = cx - r; l->rects[C_PAUSE].x1 = cx + r;
+	l->rects[C_PAUSE].y0 = cy - r; l->rects[C_PAUSE].y1 = cy + r;
+	cx = w / 2.0f + 40.0f * u;
+	l->rects[C_CAMERA].x0 = cx - r; l->rects[C_CAMERA].x1 = cx + r;
+	l->rects[C_CAMERA].y0 = cy - r; l->rects[C_CAMERA].y1 = cy + r;
+}
+
+static BOOL inRect(const Rect *r, float x, float y, float margin)
+{
+	return x >= r->x0 - margin && x < r->x1 + margin && y >= r->y0 - margin && y < r->y1 + margin;
+}
+
+static int32_t hitTest(const Layout *l, float x, float y, BOOL pedalsOnly)
+{
+	const float margin = 10.0f * l->u;
+	int32_t i;
+
+	for (i = C_GAS; i < C_COUNT; ++i)
+	{
+		if (pedalsOnly && i != C_GAS && i != C_BRAKE && i != C_HANDBRAKE)
+			continue;
+		if (inRect(&l->rects[i], x, y, margin))
+			return i;
+	}
+
+	if (!pedalsOnly && !g_tiltSteering)
+	{
+		const float dx = x - l->wheelX, dy = y - l->wheelY;
+		if (dx * dx + dy * dy <= SDL_pow(l->wheelOuter + 40.0f * l->u, 2.0))
+			return C_WHEEL;
+	}
+
+	return -1;
+}
+
+/* Visibility */
+
+static BOOL overlayVisible(void)
+{
+	return g_mode != 0 && g_touchSeen && !g_hiddenByKey && !dinputRealJoystickOpen() && dinputInRaceOrControlAssign();
+}
+
+/* Steering */
+
+static float tiltSteer(void)
+{
+	float a0, a1, a2, roll, sign, mag;
+
+	if (!g_accelJoy)
+		return 0.0f;
+
+	/* Accelerometer axes are already rotated to the screen orientation by SDL (1g = 32767) */
+	a0 = SDL_JoystickGetAxis(g_accelJoy, 0) / 32767.0f;
+	a1 = SDL_JoystickGetAxis(g_accelJoy, 1) / 32767.0f;
+	a2 = SDL_JoystickGetAxis(g_accelJoy, 2) / 32767.0f;
+
+	/* Rotation around the axis perpendicular to the screen, works both upright and flat */
+	roll = atan2f(a0, sqrtf(a1 * a1 + a2 * a2)) * 180.0f / (float)M_PI;
+	if (g_tiltInvert)
+		roll = -roll;
+
+	sign = roll < 0.0f ? -1.0f : 1.0f;
+	mag = fabsf(roll);
+	if (mag <= g_tiltDeadzone)
+		return 0.0f;
+	mag = (mag - g_tiltDeadzone) / SDL_max(g_tiltSensitivity - g_tiltDeadzone, 1);
+	return sign * SDL_min(mag, 1.0f);
+}
+
+static float currentSteer(void)
+{
+	return g_tiltSteering ? tiltSteer() : g_wheelSteer;
+}
+
+/* Virtual joystick */
+
+static void SDLCALL virtualJoystickUpdate(void *userdata)
+{
+	const BOOL visible = overlayVisible();
+	int32_t i;
+
+	(void)userdata;
+
+	if (!g_virtJoy)
+		return;
+
+	SDL_JoystickSetVirtualAxis(g_virtJoy, 0, visible ? (Sint16)(currentSteer() * 32767.0f) : 0);
+	for (i = 1; i < 4; ++i)
+		SDL_JoystickSetVirtualAxis(g_virtJoy, i, 0);
+	/* Triggers rest at -32768 like real triggers on Android */
+	SDL_JoystickSetVirtualAxis(g_virtJoy, 4, (visible && g_pressed[C_BRAKE]) ? 32767 : -32768);
+	SDL_JoystickSetVirtualAxis(g_virtJoy, 5, (visible && g_pressed[C_GAS]) ? 32767 : -32768);
+
+	for (i = 0; i < 15; ++i)
+		SDL_JoystickSetVirtualButton(g_virtJoy, i, SDL_RELEASED);
+	if (visible)
+	{
+		const int32_t ctrls[B_COUNT] = {C_HANDBRAKE, C_GEARUP, C_GEARDOWN, C_CAMERA};
+		for (i = 0; i < B_COUNT; ++i)
+		{
+			if (g_buttons[i] >= 0 && g_buttons[i] < 15 && g_pressed[ctrls[i]])
+				SDL_JoystickSetVirtualButton(g_virtJoy, g_buttons[i], SDL_PRESSED);
+		}
+	}
+}
+
+static void attachVirtualJoystick(void)
+{
+	SDL_VirtualJoystickDesc desc;
+	int32_t idx, i, n;
+
+	if (g_virtJoy || !SDL_WasInit(SDL_INIT_JOYSTICK))
+		return;
+
+	SDL_zero(desc);
+	desc.version = SDL_VIRTUAL_JOYSTICK_DESC_VERSION;
+	desc.type = SDL_JOYSTICK_TYPE_GAMECONTROLLER;
+	desc.naxes = 6;
+	desc.nbuttons = 15;
+	desc.nhats = 0;
+	desc.name = TOUCH_JOYSTICK_NAME;
+	desc.Update = virtualJoystickUpdate;
+
+	SDL_LockJoysticks();
+	idx = SDL_JoystickAttachVirtualEx(&desc);
+	if (idx >= 0)
+		g_virtJoy = SDL_JoystickOpen(idx);
+	SDL_UnlockJoysticks();
+
+	if (!g_virtJoy)
+	{
+		printf("Touch controls: can't create virtual joystick: %s\n", SDL_GetError()); fflush(stdout);
+		return;
+	}
+	printf("Touch controls: virtual joystick created (%s steering)\n", g_tiltSteering ? "tilt" : "wheel"); fflush(stdout);
+
+	if (g_tiltSteering)
+	{
+		n = SDL_NumJoysticks();
+		for (i = 0; i < n; ++i)
+		{
+			const char *name = SDL_JoystickNameForIndex(i);
+			if (name && strcmp(name, ACCELEROMETER_NAME) == 0)
+			{
+				g_accelJoy = SDL_JoystickOpen(i);
+				break;
+			}
+		}
+		if (!g_accelJoy)
+		{
+			printf("Touch controls: accelerometer not found, tilt steering disabled\n"); fflush(stdout);
+		}
+	}
+}
+
+/* Input (main thread) */
+
+static void pushBackKey(BOOL pressed)
+{
+	SDL_Event event;
+	memset(&event, 0, sizeof event);
+	event.type = pressed ? SDL_KEYDOWN : SDL_KEYUP;
+	event.key.state = pressed ? SDL_PRESSED : SDL_RELEASED;
+	event.key.keysym.sym = SDLK_AC_BACK;
+	event.key.keysym.scancode = SDL_SCANCODE_AC_BACK;
+	SDL_PushEvent(&event);
+}
+
+static void pressCtrl(int32_t ctrl)
+{
+	if (g_pressed[ctrl]++ == 0 && ctrl == C_PAUSE)
+		pushBackKey(true);
+}
+static void releaseCtrl(int32_t ctrl)
+{
+	if (g_pressed[ctrl] <= 0)
+		return;
+	if (--g_pressed[ctrl] == 0)
+	{
+		if (ctrl == C_PAUSE)
+			pushBackKey(false);
+		else if (ctrl == C_WHEEL)
+			g_wheelSteer = 0.0f;
+	}
+}
+
+static void releaseAll(void)
+{
+	int32_t i;
+	for (i = 0; i < MAX_FINGERS; ++i)
+	{
+		if (g_fingers[i].ctrl >= 0)
+		{
+			releaseCtrl(g_fingers[i].ctrl);
+			g_fingers[i].ctrl = -1;
+		}
+	}
+}
+
+static Finger *findFinger(SDL_FingerID id)
+{
+	int32_t i;
+	for (i = 0; i < MAX_FINGERS; ++i)
+	{
+		if (g_fingers[i].ctrl >= 0 && g_fingers[i].id == id)
+			return &g_fingers[i];
+	}
+	return NULL;
+}
+
+static void updateWheel(const Layout *l, float x, float y)
+{
+	float a = atan2f(x - l->wheelX, l->wheelY - y) * 180.0f / (float)M_PI;
+	a /= WHEEL_MAX_DEG;
+	g_wheelSteer = SDL_clamp(a, -1.0f, 1.0f);
+}
+
+BOOL touchControlsHandleFinger(const SDL_Event *event)
+{
+	const SDL_TouchFingerEvent *tf = &event->tfinger;
+	Layout l;
+	Finger *f;
+	float x, y;
+	int32_t i, ctrl;
+
+	if (g_mode == 0)
+		return false;
+
+	if (!g_fingersInit)
+	{
+		for (i = 0; i < MAX_FINGERS; ++i)
+			g_fingers[i].ctrl = -1;
+		g_fingersInit = true;
+	}
+
+	if (event->type == SDL_FINGERDOWN)
+	{
+		if (SDL_GetTouchDeviceType(tf->touchId) != SDL_TOUCH_DEVICE_DIRECT)
+			return false;
+		if (!g_touchSeen)
+		{
+			g_touchSeen = true;
+			attachVirtualJoystick();
+		}
+		g_hiddenByKey = false;
+	}
+
+	if (!overlayVisible())
+	{
+		releaseAll();
+		return false;
+	}
+
+	computeLayout(winWidth, winHeight, &l);
+	x = tf->x * winWidth;
+	y = tf->y * winHeight;
+
+	switch (event->type)
+	{
+		case SDL_FINGERDOWN:
+			ctrl = hitTest(&l, x, y, false);
+			if (ctrl < 0)
+				return false;
+			for (i = 0; i < MAX_FINGERS; ++i)
+			{
+				if (g_fingers[i].ctrl < 0)
+				{
+					g_fingers[i].id = tf->fingerId;
+					g_fingers[i].ctrl = ctrl;
+					break;
+				}
+			}
+			if (i == MAX_FINGERS)
+				return true;
+			pressCtrl(ctrl);
+			if (ctrl == C_WHEEL)
+				updateWheel(&l, x, y);
+			return true;
+		case SDL_FINGERMOTION:
+			f = findFinger(tf->fingerId);
+			if (!f)
+				return false;
+			if (f->ctrl == C_WHEEL)
+			{
+				updateWheel(&l, x, y);
+			}
+			else if (f->ctrl == C_GAS || f->ctrl == C_BRAKE || f->ctrl == C_HANDBRAKE)
+			{
+				/* Allow sliding the thumb between pedals */
+				ctrl = hitTest(&l, x, y, true);
+				if (ctrl >= 0 && ctrl != f->ctrl)
+				{
+					releaseCtrl(f->ctrl);
+					f->ctrl = ctrl;
+					pressCtrl(ctrl);
+				}
+			}
+			return true;
+		case SDL_FINGERUP:
+			f = findFinger(tf->fingerId);
+			if (!f)
+				return false;
+			releaseCtrl(f->ctrl);
+			f->ctrl = -1;
+			return true;
+	}
+
+	return false;
+}
+
+void touchControlsKeyDown(const SDL_Event *event)
+{
+	/* A physical key (not Android Back, not a key simulated by the wrapper) hides the controls until the next touch */
+	if (event->key.windowID != 0 && event->key.keysym.sym != SDLK_AC_BACK && !event->key.repeat)
+	{
+		if (!g_hiddenByKey && g_touchSeen)
+		{
+			printf("Touch controls: hidden after key press (touch the screen to show them again)\n"); fflush(stdout);
+		}
+		g_hiddenByKey = true;
+	}
+}
+
+/* Configuration */
+
+BOOL touchControlsParseConf(const char *line)
+{
+	if (!strncasecmp("TouchControls=", line, 14))
+		g_mode = atoi(line + 14) ? 1 : 0;
+	else if (!strncasecmp("TouchSteering=", line, 14))
+		g_tiltSteering = !strncasecmp(line + 14, "tilt", 4);
+	else if (!strncasecmp("TouchOpacity=", line, 13))
+		g_opacity = SDL_clamp(atoi(line + 13), 10, 100);
+	else if (!strncasecmp("TouchScale=", line, 11))
+		g_scale = SDL_clamp(atoi(line + 11), 50, 200);
+	else if (!strncasecmp("TouchButtons=", line, 13))
+		sscanf(line + 13, "%d,%d,%d,%d", &g_buttons[0], &g_buttons[1], &g_buttons[2], &g_buttons[3]);
+	else if (!strncasecmp("TiltSensitivity=", line, 16))
+		g_tiltSensitivity = SDL_clamp(atoi(line + 16), 5, 90);
+	else if (!strncasecmp("TiltDeadzone=", line, 13))
+		g_tiltDeadzone = SDL_clamp(atoi(line + 13), 0, 30);
+	else if (!strncasecmp("TiltInvert=", line, 11))
+		g_tiltInvert = !!atoi(line + 11);
+	else
+		return false;
+	return true;
+}
+
+void touchControlsConfLoaded(void)
+{
+	if (g_mode != 0 && g_tiltSteering)
+		SDL_SetHint(SDL_HINT_ACCELEROMETER_AS_JOYSTICK, "1"); /* Needed for tilt steering, DInput.c doesn't use it as a game joystick */
+	if (g_tiltDeadzone >= g_tiltSensitivity)
+		g_tiltDeadzone = g_tiltSensitivity - 1;
+	printf("Touch controls: %s, steering: %s, opacity: %d%%, scale: %d%%, buttons: %d,%d,%d,%d\n",
+		g_mode ? "auto" : "disabled", g_tiltSteering ? "tilt" : "wheel", g_opacity, g_scale,
+		g_buttons[0], g_buttons[1], g_buttons[2], g_buttons[3]);
+	fflush(stdout);
+}
+
+BOOL touchControlsEnabled(void)
+{
+	return g_mode != 0;
+}
+
+/* Drawing: the controls are rasterized on the CPU into textures */
+
+typedef struct
+{
+	int32_t w, h;
+	float *px; /* RGBA, straight alpha */
+} Canvas;
+
+typedef float (*SdfFn)(const float *p, float x, float y);
+
+static float sdRoundRect(const float *p, float x, float y)
+{
+	/* p: cx, cy, half width, half height, radius */
+	const float qx = fabsf(x - p[0]) - (p[2] - p[4]);
+	const float qy = fabsf(y - p[1]) - (p[3] - p[4]);
+	const float ox = SDL_max(qx, 0.0f), oy = SDL_max(qy, 0.0f);
+	return sqrtf(ox * ox + oy * oy) + SDL_min(SDL_max(qx, qy), 0.0f) - p[4];
+}
+static float sdCircle(const float *p, float x, float y)
+{
+	/* p: cx, cy, radius */
+	const float dx = x - p[0], dy = y - p[1];
+	return sqrtf(dx * dx + dy * dy) - p[2];
+}
+static float sdHalfRing(const float *p, float x, float y)
+{
+	/* p: cx, cy, outer radius, inner radius (upper half) */
+	const float dx = x - p[0], dy = y - p[1];
+	const float d = sqrtf(dx * dx + dy * dy);
+	return SDL_max(SDL_max(d - p[2], p[3] - d), dy);
+}
+static float sdSegment(const float *p, float x, float y)
+{
+	/* p: x0, y0, x1, y1, half thickness */
+	const float pax = x - p[0], pay = y - p[1];
+	const float bax = p[2] - p[0], bay = p[3] - p[1];
+	float h = (pax * bax + pay * bay) / (bax * bax + bay * bay);
+	h = SDL_clamp(h, 0.0f, 1.0f);
+	return sqrtf((pax - bax * h) * (pax - bax * h) + (pay - bay * h) * (pay - bay * h)) - p[4];
+}
+
+static void blendPixel(float *dst, const float *color, float coverage)
+{
+	const float a = color[3] * coverage;
+	const float outA = a + dst[3] * (1.0f - a);
+	int32_t i;
+	if (outA <= 0.0f)
+		return;
+	for (i = 0; i < 3; ++i)
+		dst[i] = (color[i] * a + dst[i] * dst[3] * (1.0f - a)) / outA;
+	dst[3] = outA;
+}
+
+/* Fill (strokeWidth <= 0) or stroke the shape inside the bounding box */
+static void paint(Canvas *c, SdfFn fn, const float *p, float bx0, float by0, float bx1, float by1, float strokeWidth, const float *color)
+{
+	const int32_t x0 = SDL_max((int32_t)floorf(bx0) - 2, 0), y0 = SDL_max((int32_t)floorf(by0) - 2, 0);
+	const int32_t x1 = SDL_min((int32_t)ceilf(bx1) + 2, c->w), y1 = SDL_min((int32_t)ceilf(by1) + 2, c->h);
+	int32_t x, y;
+	for (y = y0; y < y1; ++y)
+	{
+		for (x = x0; x < x1; ++x)
+		{
+			float d = fn(p, x + 0.5f, y + 0.5f), cov;
+			if (strokeWidth > 0.0f)
+				d = fabsf(d) - strokeWidth * 0.5f;
+			cov = SDL_clamp(0.5f - d, 0.0f, 1.0f);
+			if (cov > 0.0f)
+				blendPixel(c->px + (y * c->w + x) * 4, color, cov);
+		}
+	}
+}
+
+static void paintRoundRect(Canvas *c, float cx, float cy, float hw, float hh, float r, float strokeWidth, const float *color)
+{
+	const float p[5] = {cx, cy, hw, hh, SDL_min(r, SDL_min(hw, hh))};
+	paint(c, sdRoundRect, p, cx - hw - strokeWidth, cy - hh - strokeWidth, cx + hw + strokeWidth, cy + hh + strokeWidth, strokeWidth, color);
+}
+static void paintCircle(Canvas *c, float cx, float cy, float r, float strokeWidth, const float *color)
+{
+	const float p[3] = {cx, cy, r};
+	paint(c, sdCircle, p, cx - r - strokeWidth, cy - r - strokeWidth, cx + r + strokeWidth, cy + r + strokeWidth, strokeWidth, color);
+}
+static void paintSegment(Canvas *c, float x0, float y0, float x1, float y1, float width, const float *color)
+{
+	const float p[5] = {x0, y0, x1, y1, width * 0.5f};
+	paint(c, sdSegment, p, SDL_min(x0, x1) - width, SDL_min(y0, y1) - width, SDL_max(x0, x1) + width, SDL_max(y0, y1) + width, 0.0f, color);
+}
+
+/* 5x7 font, only the letters used by the labels */
+static const struct
+{
+	char ch;
+	uint8_t rows[7];
+} g_font[] = {
+	{'A', {0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11}},
+	{'C', {0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E}},
+	{'D', {0x1E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1E}},
+	{'E', {0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F}},
+	{'F', {0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10}},
+	{'L', {0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F}},
+	{'M', {0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11}},
+	{'N', {0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11}},
+	{'O', {0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E}},
+	{'R', {0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11}},
+	{'S', {0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E}},
+	{'T', {0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04}},
+	{'Y', {0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04}},
+};
+
+/* Text centered at (cx, cy), "cell" is the size of one font pixel */
+static void paintText(Canvas *c, const char *text, float cx, float cy, float cell, const float *color)
+{
+	const int32_t len = strlen(text);
+	float width, left, top;
+	int32_t i, j, row, col;
+
+	/* Whole pixels per font pixel, so neighbouring font pixels don't leave seams */
+	cell = SDL_max(roundf(cell), 1.0f);
+	width = (len * 6 - 1) * cell;
+	left = floorf(cx - width / 2.0f);
+	top = floorf(cy - 3.5f * cell);
+
+	for (i = 0; i < len; ++i)
+	{
+		for (j = 0; j < (int32_t)(sizeof g_font / sizeof *g_font); ++j)
+		{
+			if (g_font[j].ch != text[i])
+				continue;
+			for (row = 0; row < 7; ++row)
+			{
+				for (col = 0; col < 5; ++col)
+				{
+					if (g_font[j].rows[row] & (0x10 >> col))
+					{
+						const float x = left + (i * 6 + col) * cell, y = top + row * cell;
+						paintRoundRect(c, x + cell / 2.0f, y + cell / 2.0f, cell / 2.0f, cell / 2.0f, 0.0f, 0.0f, color);
+					}
+				}
+			}
+			break;
+		}
+	}
+}
+
+static const float g_colBg[4]      = {0.0f, 0.0f, 0.0f, 0.35f};
+static const float g_colBgOn[4]    = {1.0f, 1.0f, 1.0f, 0.6f};
+static const float g_colBorder[4]  = {1.0f, 1.0f, 1.0f, 0.75f};
+static const float g_colText[4]    = {1.0f, 1.0f, 1.0f, 1.0f};
+static const float g_colTextOn[4]  = {0.08f, 0.08f, 0.08f, 1.0f};
+static const float g_colKnob[4]    = {1.0f, 1.0f, 1.0f, 0.9f};
+static const float g_colKnobDot[4] = {0.17f, 0.44f, 0.84f, 1.0f};
+
+enum
+{
+	T_WHITE,
+	T_RING,
+	T_KNOB,
+	T_BUTTONS, /* Normal and pressed texture per control, from C_GAS */
+	T_COUNT = T_BUTTONS + (C_COUNT - C_GAS) * 2
+};
+
+static GLuint g_program, g_vShader, g_fShader;
+static GLint g_aPosLoc, g_aUVLoc, g_uColorLoc;
+static GLuint g_tex[T_COUNT];
+static float g_texScale = -1.0f;
+static int32_t g_texHeight;
+
+static const char g_vSrc[] =
+	"precision mediump float;"
+	"attribute vec2 aPos;"
+	"attribute vec2 aUV;"
+	"varying vec2 vUV;"
+	"void main()"
+	"{"
+		"vUV = aUV;"
+		"gl_Position = vec4(aPos, 0.0, 1.0);"
+	"}"
+;
+static const char g_fSrc[] =
+	"precision mediump float;"
+	"varying vec2 vUV;"
+	"uniform sampler2D uTex;"
+	"uniform vec4 uColor;"
+	"void main()"
+	"{"
+		"gl_FragColor = texture2D(uTex, vUV) * uColor;"
+	"}"
+;
+
+static GLuint compileShader(GLenum type, const char *src)
+{
+	GLuint shader = glCreateShader(type);
+	GLint status = 0;
+	glShaderSource(shader, 1, &src, NULL);
+	glCompileShader(shader);
+	glGetShaderiv(shader, GL_COMPILE_STATUS, &status);
+	if (!status)
+	{
+		printf("Touch controls: shader compilation failed\n"); fflush(stdout);
+		glDeleteShader(shader);
+		return 0;
+	}
+	return shader;
+}
+
+static BOOL createProgram(void)
+{
+	GLint status = 0;
+
+	g_vShader = compileShader(GL_VERTEX_SHADER, g_vSrc);
+	g_fShader = compileShader(GL_FRAGMENT_SHADER, g_fSrc);
+	if (!g_vShader || !g_fShader)
+		return false;
+
+	g_program = glCreateProgram();
+	glAttachShader(g_program, g_vShader);
+	glAttachShader(g_program, g_fShader);
+	glLinkProgram(g_program);
+	glGetProgramiv(g_program, GL_LINK_STATUS, &status);
+	if (!status)
+	{
+		printf("Touch controls: shader link failed\n"); fflush(stdout);
+		return false;
+	}
+
+	g_aPosLoc = glGetAttribLocation(g_program, "aPos");
+	g_aUVLoc = glGetAttribLocation(g_program, "aUV");
+	g_uColorLoc = glGetUniformLocation(g_program, "uColor");
+
+	glUseProgram(g_program);
+	glUniform1i(glGetUniformLocation(g_program, "uTex"), 0);
+	return true;
+}
+
+static Canvas newCanvas(float w, float h)
+{
+	Canvas c;
+	c.w = SDL_max((int32_t)ceilf(w), 1);
+	c.h = SDL_max((int32_t)ceilf(h), 1);
+	c.px = (float *)calloc(c.w * c.h * 4, sizeof(float));
+	return c;
+}
+
+static void uploadCanvas(GLuint tex, Canvas *c)
+{
+	uint8_t *data = (uint8_t *)malloc(c->w * c->h * 4);
+	int32_t i;
+	for (i = 0; i < c->w * c->h * 4; ++i)
+		data[i] = (uint8_t)(SDL_clamp(c->px[i], 0.0f, 1.0f) * 255.0f + 0.5f);
+
+	glBindTexture(GL_TEXTURE_2D, tex);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, c->w, c->h, 0, GL_RGBA, GL_UNSIGNED_BYTE, data);
+
+	free(data);
+	free(c->px);
+	c->px = NULL;
+}
+
+static void paintRoundButton(Canvas *c, int32_t ctrl, BOOL on, float u)
+{
+	const float cx = c->w / 2.0f, cy = c->h / 2.0f, r = SDL_min(c->w, c->h) / 2.0f - 2.0f * u;
+	const float *fg = on ? g_colTextOn : g_colText;
+	const float s = r / 32.0f; /* Icon unit */
+
+	paintCircle(c, cx, cy, r, 0.0f, on ? g_colBgOn : g_colBg);
+	paintCircle(c, cx, cy, r, 2.0f * u, g_colBorder);
+
+	switch (ctrl)
+	{
+		case C_GEARUP:
+			paintSegment(c, cx - 11.0f * s, cy + 6.0f * s, cx, cy - 6.0f * s, 5.0f * s, fg);
+			paintSegment(c, cx, cy - 6.0f * s, cx + 11.0f * s, cy + 6.0f * s, 5.0f * s, fg);
+			break;
+		case C_GEARDOWN:
+			paintSegment(c, cx - 11.0f * s, cy - 6.0f * s, cx, cy + 6.0f * s, 5.0f * s, fg);
+			paintSegment(c, cx, cy + 6.0f * s, cx + 11.0f * s, cy - 6.0f * s, 5.0f * s, fg);
+			break;
+		case C_PAUSE:
+			paintRoundRect(c, cx - 6.0f * s, cy, 3.0f * s, 11.0f * s, 1.0f * s, 0.0f, fg);
+			paintRoundRect(c, cx + 6.0f * s, cy, 3.0f * s, 11.0f * s, 1.0f * s, 0.0f, fg);
+			break;
+		case C_CAMERA:
+			paintRoundRect(c, cx, cy + 2.0f * s, 13.0f * s, 9.0f * s, 2.0f * s, 2.5f * s, fg);
+			paintRoundRect(c, cx, cy - 8.5f * s, 5.0f * s, 2.5f * s, 1.0f * s, 0.0f, fg);
+			paintCircle(c, cx, cy + 2.0f * s, 4.5f * s, 2.5f * s, fg);
+			break;
+	}
+}
+
+static void paintPedal(Canvas *c, int32_t ctrl, BOOL on, float u)
+{
+	const float cx = c->w / 2.0f, cy = c->h / 2.0f;
+	const float hw = c->w / 2.0f - 2.0f * u, hh = c->h / 2.0f - 2.0f * u;
+	const float *fg = on ? g_colTextOn : g_colText;
+
+	switch (ctrl)
+	{
+		case C_GAS:
+			paintRoundRect(c, cx, cy, hw, hh, 28.0f * u, 0.0f, on ? g_colBgOn : g_colBg);
+			paintRoundRect(c, cx, cy, hw, hh, 28.0f * u, 2.0f * u, g_colBorder);
+			paintText(c, "ACELERAR", cx, cy, 2.4f * u, fg);
+			break;
+		case C_BRAKE:
+			paintRoundRect(c, cx, cy, hw, hh, 24.0f * u, 0.0f, on ? g_colBgOn : g_colBg);
+			paintRoundRect(c, cx, cy, hw, hh, 24.0f * u, 2.0f * u, g_colBorder);
+			paintText(c, "FRENO", cx, cy - 9.0f * u, 3.0f * u, fg);
+			paintText(c, "Y ATRAS", cx, cy + 17.0f * u, 1.8f * u, fg);
+			break;
+		case C_HANDBRAKE:
+			paintRoundRect(c, cx, cy, hw, hh, 18.0f * u, 0.0f, on ? g_colBgOn : g_colBg);
+			paintRoundRect(c, cx, cy, hw, hh, 18.0f * u, 2.0f * u, g_colBorder);
+			paintText(c, "FRENO", cx, cy - 10.0f * u, 2.2f * u, fg);
+			paintText(c, "DE MANO", cx, cy + 10.0f * u, 2.2f * u, fg);
+			break;
+	}
+}
+
+static void createTextures(const Layout *l)
+{
+	const float u = l->u;
+	Canvas c;
+	int32_t ctrl, on;
+
+	if (g_tex[0] == 0)
+		glGenTextures(T_COUNT, g_tex);
+
+	/* White pixel for solid quads */
+	c = newCanvas(1, 1);
+	c.px[0] = c.px[1] = c.px[2] = c.px[3] = 1.0f;
+	uploadCanvas(g_tex[T_WHITE], &c);
+
+	/* Half wheel ring, (outer + 4u) from the center in each direction, 18u below */
+	{
+		const float pad = 4.0f * u;
+		const float cx = l->wheelOuter + pad, cy = l->wheelOuter + pad;
+		c = newCanvas(2.0f * (l->wheelOuter + pad), l->wheelOuter + pad + 18.0f * u);
+		{
+			const float p[4] = {cx, cy, l->wheelOuter, l->wheelInner};
+			paint(&c, sdHalfRing, p, 0, 0, c.w, cy, 0.0f, g_colBg);
+			paint(&c, sdHalfRing, p, 0, 0, c.w, cy + pad, 2.0f * u, g_colBorder);
+		}
+		paintSegment(&c, cx, cy - l->wheelOuter + 10.0f * u, cx, cy - l->wheelOuter + 24.0f * u, 3.0f * u, g_colKnob);
+		paintSegment(&c, cx - l->wheelOuter + 10.0f * u, cy, cx - l->wheelOuter + 24.0f * u, cy, 3.0f * u, g_colBorder);
+		paintSegment(&c, cx + l->wheelOuter - 10.0f * u, cy, cx + l->wheelOuter - 24.0f * u, cy, 3.0f * u, g_colBorder);
+		paintCircle(&c, cx, cy, 14.0f * u, 0.0f, g_colBorder);
+		uploadCanvas(g_tex[T_RING], &c);
+	}
+
+	/* Knob */
+	{
+		const float r = l->wheelKnob;
+		c = newCanvas(2.0f * r + 4.0f, 2.0f * r + 4.0f);
+		paintCircle(&c, c.w / 2.0f, c.h / 2.0f, r, 0.0f, g_colKnob);
+		paintCircle(&c, c.w / 2.0f, c.h / 2.0f, 12.0f * u, 0.0f, g_colKnobDot);
+		uploadCanvas(g_tex[T_KNOB], &c);
+	}
+
+	for (ctrl = C_GAS; ctrl < C_COUNT; ++ctrl)
+	{
+		const Rect *r = &l->rects[ctrl];
+		for (on = 0; on < 2; ++on)
+		{
+			c = newCanvas(r->x1 - r->x0, r->y1 - r->y0);
+			if (ctrl == C_GAS || ctrl == C_BRAKE || ctrl == C_HANDBRAKE)
+				paintPedal(&c, ctrl, on, u);
+			else
+				paintRoundButton(&c, ctrl, on, u);
+			uploadCanvas(g_tex[T_BUTTONS + (ctrl - C_GAS) * 2 + on], &c);
+		}
+	}
+
+	glBindTexture(GL_TEXTURE_2D, 0);
+}
+
+static int32_t g_w, g_h;
+
+static void drawQuad(GLuint tex, const float *xy /* 4 corners: TL, BL, TR, BR in pixels */, float alpha)
+{
+	static const float uv[8] = {0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f, 1.0f};
+	float ndc[8];
+	int32_t i;
+	for (i = 0; i < 4; ++i)
+	{
+		ndc[i * 2 + 0] = xy[i * 2 + 0] / g_w * 2.0f - 1.0f;
+		ndc[i * 2 + 1] = 1.0f - xy[i * 2 + 1] / g_h * 2.0f;
+	}
+	glBindTexture(GL_TEXTURE_2D, tex);
+	glUniform4f(g_uColorLoc, 1.0f, 1.0f, 1.0f, alpha);
+	glVertexAttribPointer(g_aPosLoc, 2, GL_FLOAT, GL_FALSE, 0, ndc);
+	glVertexAttribPointer(g_aUVLoc, 2, GL_FLOAT, GL_FALSE, 0, uv);
+	glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+}
+static void drawRect(GLuint tex, float x0, float y0, float x1, float y1, float alpha)
+{
+	const float xy[8] = {x0, y0, x0, y1, x1, y0, x1, y1};
+	drawQuad(tex, xy, alpha);
+}
+
+void touchControlsRender(int32_t width, int32_t height)
+{
+	Layout l;
+	float alpha, steer, sn, cs;
+	int32_t ctrl;
+
+	if (!overlayVisible() || width <= 0 || height <= 0)
+		return;
+
+	if (!g_program && !createProgram())
+	{
+		g_mode = 0; /* Don't try again */
+		return;
+	}
+
+	computeLayout(width, height, &l);
+	if (g_texScale != l.u || g_texHeight != height)
+	{
+		createTextures(&l);
+		g_texScale = l.u;
+		g_texHeight = height;
+	}
+
+	g_w = width;
+	g_h = height;
+	alpha = g_opacity / 100.0f;
+
+	glViewport(0, 0, width, height);
+	glScissor(0, 0, width, height);
+	glEnable(GL_BLEND);
+	glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+	glUseProgram(g_program);
+	glEnableVertexAttribArray(g_aPosLoc);
+	glEnableVertexAttribArray(g_aUVLoc);
+	glActiveTexture(GL_TEXTURE0);
+
+	/* Half wheel (in tilt mode it shows the tilt) */
+	{
+		const float pad = 4.0f * l.u;
+		const float x0 = l.wheelX - l.wheelOuter - pad, y0 = l.wheelY - l.wheelOuter - pad;
+		const float a = g_tiltSteering ? alpha * 0.6f : alpha;
+		float kx, ky, hw, xy[8];
+
+		drawRect(g_tex[T_RING], x0, y0, x0 + 2.0f * (l.wheelOuter + pad), l.wheelY + 18.0f * l.u, a);
+
+		steer = currentSteer();
+		sn = sinf(steer * WHEEL_MAX_DEG * (float)M_PI / 180.0f);
+		cs = cosf(steer * WHEEL_MAX_DEG * (float)M_PI / 180.0f);
+		kx = l.wheelX + sn * l.wheelKnobOrbit;
+		ky = l.wheelY - cs * l.wheelKnobOrbit;
+
+		/* Spoke from the hub to the knob */
+		hw = 3.0f * l.u;
+		xy[0] = kx - cs * hw;      xy[1] = ky - sn * hw;
+		xy[2] = l.wheelX - cs * hw; xy[3] = l.wheelY - sn * hw;
+		xy[4] = kx + cs * hw;      xy[5] = ky + sn * hw;
+		xy[6] = l.wheelX + cs * hw; xy[7] = l.wheelY + sn * hw;
+		drawQuad(g_tex[T_WHITE], xy, a * 0.55f);
+
+		drawRect(g_tex[T_KNOB], kx - l.wheelKnob - 2.0f, ky - l.wheelKnob - 2.0f, kx + l.wheelKnob + 2.0f, ky + l.wheelKnob + 2.0f, a);
+	}
+
+	for (ctrl = C_GAS; ctrl < C_COUNT; ++ctrl)
+	{
+		const Rect *r = &l.rects[ctrl];
+		const int32_t on = g_pressed[ctrl] > 0;
+		drawRect(g_tex[T_BUTTONS + (ctrl - C_GAS) * 2 + on], r->x0, r->y0, r->x0 + ceilf(r->x1 - r->x0), r->y0 + ceilf(r->y1 - r->y0), alpha);
+	}
+
+	glDisableVertexAttribArray(g_aPosLoc);
+	glDisableVertexAttribArray(g_aUVLoc);
+	glBindTexture(GL_TEXTURE_2D, 0);
+	glDisable(GL_BLEND);
+}
+
+void touchControlsGlDestroy(void)
+{
+	/* Called with the old GL context still current, before it is destroyed */
+	if (g_tex[0] != 0)
+		glDeleteTextures(T_COUNT, g_tex);
+	memset(g_tex, 0, sizeof g_tex);
+	g_texScale = -1.0f;
+	if (g_program)
+	{
+		glDeleteProgram(g_program);
+		g_program = 0;
+	}
+	if (g_vShader)
+	{
+		glDeleteShader(g_vShader);
+		g_vShader = 0;
+	}
+	if (g_fShader)
+	{
+		glDeleteShader(g_fShader);
+		g_fShader = 0;
+	}
+}
+
+#endif // __ANDROID__

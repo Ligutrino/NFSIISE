@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 
 #include "DInput.h"
+#ifdef __ANDROID__
+#include "TouchControls.h"
+#endif
 
 #ifdef NFS_CPP
 	void Release_wrap(void *);
@@ -58,6 +61,11 @@ static SDL_JoystickID g_rejectedJoyIds[MAX_REJECTED_JOYS];
 static int32_t g_numRejectedJoys;
 static SDL_threadID g_mainThread;
 static uint8_t g_buttonsPressedCount[2][32];
+
+/* Accelerometer and touch controls are used only when nothing better is connected */
+static BOOL g_joyIsFallback[2];
+static uint32_t g_lastBetterJoyCheck[2];
+static volatile uint32_t g_lastGameThreadPoll;
 
 extern SDL_Window *sdlWin;
 extern int32_t winWidth, winHeight;
@@ -210,7 +218,7 @@ static void rejectJoy(SDL_JoystickID id)
  * is connected - never as the second joystick, like in v1.4.0 (a tilted tablet would
  * otherwise move the cursor in the menus).
  */
-static SDL_Joystick *openBestJoystick(SDL_JoystickID otherId, BOOL allowAccelerometer, int32_t *sysIdx)
+static SDL_Joystick *openBestJoystick(SDL_JoystickID otherId, BOOL allowAccelerometer, int32_t *sysIdx, BOOL *isFallback)
 {
 	SDL_Joystick *fallback = NULL;
 	int32_t fallbackIdx = -1;
@@ -233,7 +241,9 @@ static SDL_Joystick *openBestJoystick(SDL_JoystickID otherId, BOOL allowAccelero
 #endif
 
 #ifdef __ANDROID__
-		if (!allowAccelerometer && name && strcmp(name, "Android Accelerometer") == 0)
+		if (name && strcmp(name, "Android Accelerometer") == 0 && (!allowAccelerometer || touchControlsEnabled()))
+			continue; /* With touch controls the accelerometer is used only for tilt steering */
+		if (name && strcmp(name, TOUCH_JOYSTICK_NAME) == 0 && !allowAccelerometer)
 			continue;
 #endif
 
@@ -253,10 +263,13 @@ static SDL_Joystick *openBestJoystick(SDL_JoystickID otherId, BOOL allowAccelero
 		}
 
 #ifdef __ANDROID__
-		if (name && strcmp(name, "Android Accelerometer") == 0)
+		if (name && (strcmp(name, "Android Accelerometer") == 0 || strcmp(name, TOUCH_JOYSTICK_NAME) == 0))
 		{
-			if (!fallback)
+			/* Touch controls are better than the accelerometer */
+			if (!fallback || strcmp(name, TOUCH_JOYSTICK_NAME) == 0)
 			{
+				if (fallback)
+					SDL_JoystickClose(fallback);
 				fallback = joy;
 				fallbackIdx = i;
 			}
@@ -271,12 +284,56 @@ static SDL_Joystick *openBestJoystick(SDL_JoystickID otherId, BOOL allowAccelero
 		if (fallback)
 			SDL_JoystickClose(fallback);
 		*sysIdx = i;
+		*isFallback = false;
 		return joy;
 	}
 
 	*sysIdx = fallbackIdx;
+	*isFallback = (fallback != NULL);
 	return fallback;
 }
+
+#ifdef __ANDROID__
+/* Is there a real joystick which could replace the accelerometer or touch controls? */
+static BOOL hasBetterJoystick(SDL_JoystickID currentId, SDL_JoystickID otherId)
+{
+	const int32_t n = SDL_NumJoysticks();
+	int32_t i;
+	for (i = 0; i < n; ++i)
+	{
+		const SDL_JoystickID id = SDL_JoystickGetDeviceInstanceID(i);
+		if (id < 0 || id == currentId || id == otherId || isJoyRejected(id))
+			continue;
+
+		const char *name = SDL_JoystickNameForIndex(i);
+		if (name && (strcmp(name, "Android Accelerometer") == 0 || strcmp(name, TOUCH_JOYSTICK_NAME) == 0))
+			continue;
+
+		SDL_Joystick *joy = SDL_JoystickOpen(i);
+		if (!joy)
+		{
+			rejectJoy(id);
+			continue;
+		}
+		const BOOL usable = SDL_JoystickNumAxes(joy) >= 2;
+		SDL_JoystickClose(joy);
+		if (usable)
+			return true;
+		rejectJoy(id);
+	}
+	return false;
+}
+
+BOOL dinputRealJoystickOpen(void)
+{
+	return g_joyIds[0] >= 0 && !g_joyIsFallback[0];
+}
+BOOL dinputInRaceOrControlAssign(void)
+{
+	const uint32_t last = g_lastGameThreadPoll;
+	return inControlAssignMode || (last != 0 && SDL_GetTicks() - last < 500);
+}
+#endif
 
 static void ensureJoyOpen(DirectInputDevice *dev)
 {
@@ -285,7 +342,16 @@ static void ensureJoyOpen(DirectInputDevice *dev)
 
 	int32_t i;
 
-	if (joy && !SDL_JoystickGetAttached(joy))
+	BOOL replaceFallback = false;
+#ifdef __ANDROID__
+	if (joy && g_joyIsFallback[joyIdx] && SDL_GetTicks() - g_lastBetterJoyCheck[joyIdx] >= 1000)
+	{
+		g_lastBetterJoyCheck[joyIdx] = SDL_GetTicks();
+		replaceFallback = hasBetterJoystick(g_joyIds[joyIdx], g_joyIds[1 - joyIdx]);
+	}
+#endif
+
+	if (joy && (!SDL_JoystickGetAttached(joy) || replaceFallback))
 	{
 		if (dev->haptic)
 		{
@@ -307,6 +373,7 @@ static void ensureJoyOpen(DirectInputDevice *dev)
 		dev->joy = joy = NULL;
 
 		g_joyIds[joyIdx] = -1;
+		g_joyIsFallback[joyIdx] = false;
 
 		dev->rumble = false;
 
@@ -319,10 +386,12 @@ static void ensureJoyOpen(DirectInputDevice *dev)
 			return; // First joystick not open - don't open second joystick
 
 		int32_t sysIdx = -1;
-		dev->joy = joy = openBestJoystick(g_joyIds[1 - joyIdx], joyIdx == 0, &sysIdx);
+		BOOL isFallback = false;
+		dev->joy = joy = openBestJoystick(g_joyIds[1 - joyIdx], joyIdx == 0, &sysIdx, &isFallback);
 		if (joy)
 		{
 			g_joyIds[joyIdx] = SDL_JoystickInstanceID(joy);
+			g_joyIsFallback[joyIdx] = isFallback;
 			printf("Joystick \"%s\" opened at system index: %d at index: %d, axes: %d, buttons: %d, hats: %d\n", SDL_JoystickName(joy), sysIdx, joyIdx, SDL_JoystickNumAxes(joy), SDL_JoystickNumButtons(joy), SDL_JoystickNumHats(joy)); fflush(stdout);
 		}
 		if (!joy)
@@ -727,6 +796,9 @@ MAYBE_STATIC REALIGN STDCALL uint32_t GetDeviceState(DirectInputDevice **this, u
 	/* Joystick only */
 	if (!data || cbData != sizeof(DIJOYSTATE) || (*this)->guid.a != JOYSTICK)
 		return 0;
+
+	if (SDL_ThreadID() != g_mainThread)
+		g_lastGameThreadPoll = SDL_GetTicks() | 1; /* The game polls joysticks from its own thread only during the race */
 
 	DIJOYSTATE *joyState = (DIJOYSTATE *)data;
 	SDL_memset4(joyState->axes, 0x8000, 8);

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 
 #include "User32.h"
+#ifdef __ANDROID__
+#include "TouchControls.h"
+#endif
 
 #include <SDL2/SDL_messagebox.h>
 #include <SDL2/SDL_events.h>
@@ -214,6 +217,9 @@ REALIGN STDCALL BOOL GetMessageA_wrap(MSG *msg, void *hWnd, uint32_t wMsgFilterM
 					timerID = SDL_AddTimer(2500, watchdogTimer, NULL);
 					return 0;
 				case SDL_KEYDOWN:
+#ifdef __ANDROID__
+					touchControlsKeyDown(&event);
+#endif
 					if (event.key.keysym.sym == SDLK_RETURN && (event.key.keysym.mod & KMOD_LALT))
 					{
 						if (!event.key.repeat)
@@ -396,6 +402,10 @@ REALIGN STDCALL BOOL GetMessageA_wrap(MSG *msg, void *hWnd, uint32_t wMsgFilterM
 					break;
 				case SDL_FINGERDOWN:
 				{
+#ifdef __ANDROID__
+					if (touchControlsHandleFinger(&event))
+						break;
+#endif
 					SDL_TouchFingerEvent *fingerEvent = ((SDL_TouchFingerEvent *)&event);
 					if (touchId == 0 && fingerEvent->pressure > 0.0f && SDL_GetTouchDeviceType(fingerEvent->touchId) == SDL_TOUCH_DEVICE_DIRECT)
 					{
@@ -405,6 +415,10 @@ REALIGN STDCALL BOOL GetMessageA_wrap(MSG *msg, void *hWnd, uint32_t wMsgFilterM
 				} break;
 				case SDL_FINGERUP:
 				{
+#ifdef __ANDROID__
+					if (touchControlsHandleFinger(&event))
+						break;
+#endif
 					SDL_TouchFingerEvent *fingerEvent = ((SDL_TouchFingerEvent *)&event);
 					if (touchId == fingerEvent->touchId)
 					{
@@ -421,6 +435,10 @@ REALIGN STDCALL BOOL GetMessageA_wrap(MSG *msg, void *hWnd, uint32_t wMsgFilterM
 				} break;
 				case SDL_FINGERMOTION:
 				{
+#ifdef __ANDROID__
+					if (touchControlsHandleFinger(&event))
+						break;
+#endif
 					SDL_TouchFingerEvent *fingerEvent = ((SDL_TouchFingerEvent *)&event);
 					if (touchId == fingerEvent->touchId)
 					{

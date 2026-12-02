@@ -20,6 +20,7 @@ LOCAL_SRC_FILES := \
     ../../../../Glide2x.c \
     ../../../../Kernel32.c \
     ../../../../Timer.c \
+    ../../../../TouchControls.c \
     ../../../../User32.c \
     ../../../../WinMM.c \
     ../../../../Wrapper.c \

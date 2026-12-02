@@ -618,6 +618,13 @@ static void destroyContext()
 
 	glUseProgram(0);
 
+#if defined(__ANDROID__) && defined(GLES2)
+	{
+		void touchControlsGlDestroy(void);
+		touchControlsGlDestroy();
+	}
+#endif
+
 	destroyFrameBuffer();
 
 	for (i = 0; i < (TextureMem >> 2); ++i)
@@ -854,6 +861,15 @@ REALIGN STDCALL void grBufferSwap(int swap_interval)
 	glBindTexture(GL_TEXTURE_2D, g_framebufferTexture);
 	glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 	glBindTexture(GL_TEXTURE_2D, 0);
+
+#if defined(__ANDROID__) && defined(GLES2)
+	{
+		/* On-screen touch controls, over the whole window */
+		void touchControlsRender(int32_t width, int32_t height);
+		touchControlsRender(winWidth, winHeight);
+		glBlendFunc(GL_SRC_ALPHA, g_blendFuncDFactor);
+	}
+#endif
 
 	SDL_GL_SwapWindow(sdlWin);
 

@@ -270,6 +270,7 @@ BOOL framebufferLinearFiltering = true;
 #endif
 
 #ifdef __ANDROID__
+#include "TouchControls.h"
 #include <android/log.h>
 #include <pthread.h>
 #include <unistd.h>
@@ -760,10 +761,15 @@ void WrapperInit(void)
 #ifdef __ANDROID__
 			else if (!strncasecmp("AccelerometerAsJoystick=", line, 24))
 				SDL_SetHint(SDL_HINT_ACCELEROMETER_AS_JOYSTICK, line + 24);
+			else if (touchControlsParseConf(line))
+				continue;
 #endif
 		}
 		fclose(f);
 	}
+#ifdef __ANDROID__
+	touchControlsConfLoaded();
+#endif
 
 #ifndef OPENGL1X
 # ifdef GLES2
