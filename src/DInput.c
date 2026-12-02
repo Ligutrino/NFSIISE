@@ -66,8 +66,7 @@ static uint8_t g_buttonsPressedCount[2][32];
 static BOOL g_joyIsFallback[2];
 static uint32_t g_lastBetterJoyCheck[2];
 static volatile uint32_t g_lastGameThreadPoll;
-static volatile uint32_t g_lastRenderThreadPoll, g_lastOtherThreadPoll;
-static volatile SDL_threadID g_renderThread;
+static volatile uint32_t g_lastProcessAxes, g_processAxesCalls; /* The game evaluates the driving controls only during the race, not in the pause menu */
 
 extern SDL_Window *sdlWin;
 extern int32_t winWidth, winHeight;
@@ -335,13 +334,9 @@ static BOOL recent(uint32_t last)
 	/* Signed difference: the game thread may store a newer time stamp after SDL_GetTicks() was read here */
 	return last != 0 && (int32_t)(SDL_GetTicks() - last) < 500;
 }
-void dinputSetRenderThread(void)
-{
-	g_renderThread = SDL_ThreadID();
-}
 int32_t dinputGamePollState(void)
 {
-	return (recent(g_lastRenderThreadPoll) ? 1 : 0) | (recent(g_lastOtherThreadPoll) ? 2 : 0) | (inControlAssignMode ? 4 : 0);
+	return (recent(g_lastGameThreadPoll) ? 1 : 0) | (recent(g_lastProcessAxes) ? 2 : 0) | (inControlAssignMode ? 4 : 0);
 }
 BOOL dinputInRaceOrControlAssign(void)
 {
@@ -817,12 +812,6 @@ MAYBE_STATIC REALIGN STDCALL uint32_t GetDeviceState(DirectInputDevice **this, u
 	if (SDL_ThreadID() != g_mainThread)
 	{
 		g_lastGameThreadPoll = SDL_GetTicks() | 1; /* The game polls joysticks from its own thread only during the race */
-#ifdef __ANDROID__
-		if (SDL_ThreadID() == g_renderThread)
-			g_lastRenderThreadPoll = g_lastGameThreadPoll;
-		else
-			g_lastOtherThreadPoll = g_lastGameThreadPoll;
-#endif
 		++g_callsGame;
 	}
 	else
@@ -971,8 +960,8 @@ MAYBE_STATIC REALIGN STDCALL uint32_t GetDeviceState(DirectInputDevice **this, u
 		printf("[joy %d] game axes:", joyIdx);
 		for (i = 0; i < 8; ++i)
 			printf(" %d", joyState->axes[i]);
-		printf(" (%s, %s thread, calls/s game: %u main: %u)\n", (isGameThread || delayButtons || (numHats <= 0 && !joystickDisableAxesInMenu)) ? "axes on" : "axes off in menu", isGameThread ? "game" : "main", g_callsGame, g_callsMain);
-		g_callsGame = g_callsMain = 0;
+		printf(" (%s, %s thread, calls/s game: %u main: %u, control evaluations/s: %u)\n", (isGameThread || delayButtons || (numHats <= 0 && !joystickDisableAxesInMenu)) ? "axes on" : "axes off in menu", isGameThread ? "game" : "main", g_callsGame, g_callsMain, g_processAxesCalls);
+		g_callsGame = g_callsMain = g_processAxesCalls = 0;
 		fflush(stdout);
 	}
 
@@ -1234,6 +1223,9 @@ REALIGN STDCALL uint32_t DirectInputCreateA_wrap(MAYBE_THIS void *hInstance, uin
 REALIGN REGPARM int32_t processAxes(uint32_t inputValue)
 {
 	int32_t ret = 0;
+
+	g_lastProcessAxes = SDL_GetTicks() | 1;
+	++g_processAxesCalls;
 
 	int32_t axis = dword_557540[((inputValue >> 20) << 4) + ((inputValue >> 16) & 7)];
 

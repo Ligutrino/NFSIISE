@@ -218,10 +218,8 @@ static int32_t hitTest(const Layout *l, float x, float y, BOOL pedalsOnly)
 #define OVERLAY_PAUSE 2
 
 
-/* During the race the game polls the joystick from its timer thread, in the pause menu from the
- * render thread. Until a poll from another thread was seen, any poll from the game counts as race. */
-static volatile BOOL g_raceThreadSeen;
-
+/* The game polls the joystick from its own thread both in the race and in the pause menu,
+ * but evaluates the driving controls (processAxes) only during the race */
 /* 0 - hidden, OVERLAY_RACE - all controls, OVERLAY_PAUSE - only pause and the wheel / tilt switch */
 static int32_t overlayVisible(void)
 {
@@ -229,9 +227,7 @@ static int32_t overlayVisible(void)
 	const BOOL realPad = dinputRealJoystickOpen();
 	const int32_t polls = dinputGamePollState();
 	BOOL race, paused;
-	if (polls & 2)
-		g_raceThreadSeen = true;
-	race = (polls & 6) != 0 || ((polls & 1) && !g_raceThreadSeen);
+	race = (polls & 6) != 0;
 	paused = !race && (polls & 1);
 	const int32_t state = (g_touchSeen << 0) | (g_hiddenByKey << 1) | (realPad << 2) | (race << 3) | (paused << 4) | (polls << 5);
 	const int32_t visible = (g_mode != 0 && g_touchSeen && !g_hiddenByKey && !realPad) ? (race ? OVERLAY_RACE : paused ? OVERLAY_PAUSE : 0) : 0;
@@ -1073,7 +1069,6 @@ void touchControlsRender(int32_t width, int32_t height)
 	float alpha, steer, sn, cs;
 	int32_t ctrl, mode;
 
-	dinputSetRenderThread();
 	mode = overlayVisible();
 	if (!mode || width <= 0 || height <= 0)
 		return;

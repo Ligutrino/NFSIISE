@@ -25,7 +25,6 @@ void touchControlsGlDestroy(void);
 /* Implemented in DInput.c */
 BOOL dinputRealJoystickOpen(void);
 BOOL dinputInRaceOrControlAssign(void);
-void dinputSetRenderThread(void);
-int32_t dinputGamePollState(void); /* 1 - polled by the render thread, 2 - by another game thread, 4 - control assign */
+int32_t dinputGamePollState(void); /* 1 - joystick polled by the game thread, 2 - driving controls evaluated (race), 4 - control assign */
 
 #endif // TOUCHCONTROLS_H
