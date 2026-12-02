@@ -84,6 +84,10 @@
 #	1 - Invert tilt steering direction
 #JoystickDebug:
 #	1 - Print joystick axes and buttons to the log once per second (same as NFS_JOY_DEBUG=1)
+#CockpitView:
+#	0 - Original 3D-accelerated version camera views (default)
+#	1 - Enable the cockpit (in-car with dashboard) view, selected with the "camera view" control
+#	    Needs "gamedata/dashhud/pc/dshNN.qfs" files, not available for bonus cars and split screen. OpenGL2/GLES2 only.
 #LinearSoundInterpolation:
 #	0 - Original samplerate - 22050Hz (system-dependent resampling, default)
 #	1 - Linear interpolated sound to 44100Hz (forced artificial highs)
@@ -123,6 +127,7 @@ TouchButtons=0,10,9,3,1,2
 TiltSensitivity=25
 TiltDeadzone=2
 TiltInvert=0
+CockpitView=0
 LinearSoundInterpolation=0
 Port1=1030
 Port2=1029

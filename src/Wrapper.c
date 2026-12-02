@@ -758,6 +758,13 @@ void WrapperInit(void)
 			else if (!strncasecmp("JoystickDebug=", line, 14))
 				setenv("NFS_JOY_DEBUG", line + 14, 1); /* Same as NFS_JOY_DEBUG=1, for Android */
 #endif
+#if defined(NFS_CPP) && !defined(OPENGL1X)
+			else if (!strncasecmp("CockpitView=", line, 12))
+			{
+				extern int32_t nfsCockpitView;
+				nfsCockpitView = atoi(line + 12);
+			}
+#endif
 #ifdef __ANDROID__
 			else if (!strncasecmp("AccelerometerAsJoystick=", line, 24))
 				SDL_SetHint(SDL_HINT_ACCELEROMETER_AS_JOYSTICK, line + 24);

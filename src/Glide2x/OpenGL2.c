@@ -687,11 +687,18 @@ static void uploadTexture(TextureInfo *ti)
 	}
 }
 
+#ifdef NFS_CPP
+	#include "Cockpit.c"
+#endif
+
 static void recreateContext()
 {
 	uint32_t i;
 
 	destroyContext();
+#ifdef NFS_CPP
+	cockpitForgetTextures();
+#endif
 
 	createContext();
 
@@ -785,6 +792,16 @@ REALIGN STDCALL void grClipWindow(uint32_t minX, uint32_t minY, uint32_t maxX, u
 
 	glLineWidth(2.0f * ratio);
 
+#ifdef NFS_CPP
+	static int cockpitDebug = -1;
+	if (cockpitDebug < 0)
+		cockpitDebug = getenv("NFS_COCKPIT_DEBUG") != NULL;
+	if (cockpitDebug && nfsCockpitView)
+		fprintf(stderr, "grClipWindow: %u %u %u %u\n", minX, minY, maxX, maxY);
+	if (cockpitRemapClipWindow(minX, minY, maxX, maxY, ratio))
+		return;
+#endif
+
 	matrixLoadIdentity();
 	matrixOrtho(scaledMinX, scaledMaxX, scaledMaxY, scaledMinY, Near, Far);
 	matrixScale2(ratio, ratio);
@@ -823,6 +840,10 @@ REALIGN STDCALL void grBufferSwap(int swap_interval)
 // 	fprintf(stderr, "grBufferSwap: [%d]\n", g_trianglesCount);
 
 	drawTriangles();
+
+#ifdef NFS_CPP
+	cockpitDraw();
+#endif
 
 	useGameProgram(false);
 
