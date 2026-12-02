@@ -1,0 +1,59 @@
+name: Linux x86-64
+
+on:
+  push:
+    branches-ignore: [port-64bit]
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  linux-x86_64:
+    # Oldest supported runner: the binary then runs on glibc 2.35 and newer
+    # (Ubuntu 22.04, Linux Mint 21, Debian 12 and newer)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: false
+
+      - name: Fetch C++ game code
+        run: git submodule update --init --depth 1 src/Cpp
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld libsdl2-dev libgl-dev
+
+      - name: Build (C++ translation, native 64-bit, OpenGL 2)
+        run: ./compile_nfs cpp64
+
+      - name: Package
+        run: |
+          W=$(grep WRAPPER_VERSION src/Version | cut -d'"' -f2)
+          NAME="nfs2se-$W-linux-x86_64"
+          echo "PKG_NAME=$NAME" >> "$GITHUB_ENV"
+          mkdir -p "pkg/$NAME"
+          cd "Need For Speed II SE"
+          cp nfs2se nfs2se.conf.template nfs2se.desktop nfs2se.png convert_to_lowercase install.win text.* "../pkg/$NAME/"
+          cd ..
+          cp LICENSE "pkg/$NAME/"
+          cp src/Linux/release-notes.md "pkg/$NAME/README-2.0.0.md"
+          file "pkg/$NAME/nfs2se"
+          tar -C pkg -czf "pkg/$NAME.tar.gz" "$NAME"
+          (cd pkg && sha256sum "$NAME.tar.gz" > "$NAME.tar.gz.sha256")
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.PKG_NAME }}
+          path: pkg/${{ env.PKG_NAME }}
+
+      - name: Attach the tarball to the release
+        # Only Linux releases (tag with "linux", e.g. v2.0.0-linux-x86_64)
+        if: github.event_name == 'release' && contains(github.event.release.tag_name, 'linux')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" pkg/*.tar.gz pkg/*.sha256 --clobber -R "$GITHUB_REPOSITORY"

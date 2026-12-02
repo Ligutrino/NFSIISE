@@ -75,6 +75,15 @@ Options (in `nfs2se.conf`): `TouchControls`, `TouchSteering`, `TouchOpacity`, `T
 * The APK version is `<wrapper version>-android.<N>`, where `N` (also the `versionCode`) is in `src/Android/android-version`.
 * Local build: see "Compile for non-x86 CPUs" → "Android" below.
 
+## Linux x86-64 2.0.0 (native 64-bit)
+
+Version 2.0.0 also has a native 64-bit Linux build of the C++ translation (`./compile_nfs cpp64`), with the cockpit view (`CockpitView=1`). See [CHANGELOG.md](CHANGELOG.md).
+
+* Download `nfs2se-2.0.0-linux-x86_64.tar.gz` from the release (built on Ubuntu 22.04, needs glibc 2.35 or newer, SDL2 and OpenGL: `sudo apt install libsdl2-2.0-0 libgl1`).
+* Unpack it, copy `fedata` and `gamedata` from the CD-ROM into the unpacked directory, run `./convert_to_lowercase fedata gamedata` and `./nfs2se`.
+* An existing `~/.nfs2se/nfs2se.conf` from an older version does not have the new options; add e.g. `CockpitView=1` by hand.
+* GitHub Actions (`.github/workflows/linux.yml`) builds the tarball on every push; publishing a release whose tag contains `linux` (e.g. `v2.0.0-linux-x86_64`) attaches it to the release.
+
 ## Compile for x86:
 
 * To compile the game, you must have:
