@@ -697,6 +697,24 @@ MAYBE_STATIC REALIGN STDCALL uint32_t Unacquire(DirectInputDevice **this)
 //	fprintf(stderr, "Unacquire: %u\n", (*this)->ref);
 	return 0;
 }
+static BOOL joyDebugEnabled(void)
+{
+	static int32_t debug = -1;
+	if (debug < 0)
+	{
+		const char *env = getenv("NFS_JOY_DEBUG");
+		debug = env && atoi(env) > 0;
+	}
+	return debug > 0;
+}
+static BOOL joyDebugTick(uint32_t *lastPrint)
+{
+	if (!joyDebugEnabled() || SDL_GetTicks() - *lastPrint < 1000)
+		return false;
+	*lastPrint = SDL_GetTicks();
+	return true;
+}
+static uint32_t g_joyDebugLastPrint[2];
 MAYBE_STATIC REALIGN STDCALL uint32_t GetDeviceState(DirectInputDevice **this, uint32_t cbData, void *data)
 {
 	/* Joystick only */
@@ -720,18 +738,11 @@ MAYBE_STATIC REALIGN STDCALL uint32_t GetDeviceState(DirectInputDevice **this, u
 	int32_t i;
 
 	/* Diagnostics: NFS_JOY_DEBUG=1 prints raw axes, hat and pressed buttons once per second */
+	const BOOL printDebug = joyDebugTick(&g_joyDebugLastPrint[joyIdx & 1]);
 	{
-		static int32_t debug = -1;
-		static uint32_t lastPrint;
-		if (debug < 0)
-		{
-			const char *env = getenv("NFS_JOY_DEBUG");
-			debug = env && atoi(env) > 0;
-		}
-		if (debug && SDL_GetTicks() - lastPrint >= 1000)
+		if (printDebug)
 		{
 			const int32_t allAxes = SDL_JoystickNumAxes(joy);
-			lastPrint = SDL_GetTicks();
 			printf("[joy %d] axes:", joyIdx);
 			for (i = 0; i < allAxes; ++i)
 				printf(" %d=%d", i, SDL_JoystickGetAxis(joy, i));
@@ -844,6 +855,15 @@ MAYBE_STATIC REALIGN STDCALL uint32_t GetDeviceState(DirectInputDevice **this, u
 			else if (joystickAxes[joyIdx][i + 6] < 0)
 				*axis = 65535 - (*axis >> 1);
 		}
+	}
+
+	if (printDebug)
+	{
+		printf("[joy %d] game axes:", joyIdx);
+		for (i = 0; i < 8; ++i)
+			printf(" %d", joyState->axes[i]);
+		printf(" (%s)\n", (isGameThread || delayButtons || (numHats <= 0 && !joystickDisableAxesInMenu)) ? "axes on" : "axes off in menu");
+		fflush(stdout);
 	}
 
 	return 0;
@@ -1174,6 +1194,20 @@ REALIGN REGPARM int32_t processAxes(uint32_t inputValue)
 	}
 
 	ret = SDL_clamp(ret, 0, 255);
+
+	if (ret != 0 && joyDebugEnabled())
+	{
+		/* Print each active (non-zero) axis binding at most once per second */
+		static uint32_t lastInput[8], lastTicks[8];
+		const uint32_t slot = (inputValue ^ (inputValue >> 8) ^ (inputValue >> 16)) & 7;
+		if (lastInput[slot] != inputValue || SDL_GetTicks() - lastTicks[slot] >= 1000)
+		{
+			lastInput[slot] = inputValue;
+			lastTicks[slot] = SDL_GetTicks();
+			printf("[processAxes] input=0x%08X axisSlot=%u value=%d -> %d\n", inputValue, ((inputValue >> 20) << 4) + ((inputValue >> 16) & 7), axis, ret);
+			fflush(stdout);
+		}
+	}
 
 	return ret;
 }
