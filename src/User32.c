@@ -9,6 +9,10 @@
 #include <SDL2/SDL_events.h>
 #include <SDL2/SDL_video.h>
 #include <SDL2/SDL_timer.h>
+#include <SDL2/SDL_keyboard.h>
+#include <SDL2/SDL_atomic.h>
+
+#include <stdio.h>
 
 static const uint8_t sdl_to_windows_scancode_table[100] =
 {
@@ -23,6 +27,45 @@ static const uint8_t sdl_to_windows_scancode_table[100] =
 	0x4B, 0x50, 0x48, 0x45, 0x35, 0x37, 0x4A, 0x4E, 0x1C, 0x4F,
 	0x50, 0x51, 0x4B, 0x4C, 0x4D, 0x47, 0x48, 0x49, 0x52, 0x53
 };
+
+/*
+ * Text entry (player name after a race, network names): the game calls
+ * nfsTextInputBegin()/nfsTextInputEnd() around its text edit loops. On Android this
+ * shows the system keyboard; its letters come back as SDL_TEXTINPUT (WM_CHAR) and
+ * Backspace/Enter as key presses. Called from the game thread, applied by the window
+ * thread in GetMessageA_wrap().
+ */
+#ifdef __ANDROID__
+static SDL_atomic_t textInputWanted;
+static int textInputShown;
+static void updateTextInput(void)
+{
+	const int wanted = SDL_AtomicGet(&textInputWanted) > 0;
+	if (wanted == textInputShown)
+		return;
+	textInputShown = wanted;
+	if (wanted)
+		SDL_StartTextInput();
+	else
+		SDL_StopTextInput();
+	fprintf(stderr, "Text input: system keyboard %s\n", wanted ? "shown" : "hidden");
+}
+void nfsTextInputBegin(void)
+{
+	SDL_AtomicAdd(&textInputWanted, 1);
+}
+void nfsTextInputEnd(void)
+{
+	SDL_AtomicAdd(&textInputWanted, -1);
+}
+#else
+void nfsTextInputBegin(void)
+{
+}
+void nfsTextInputEnd(void)
+{
+}
+#endif
 
 extern int32_t winWidth, winHeight;
 extern uint32_t fullScreenFlag;
@@ -189,6 +232,9 @@ REALIGN STDCALL BOOL GetMessageA_wrap(MSG *msg, void *hWnd, uint32_t wMsgFilterM
 	do
 	{
 		br = true;
+#ifdef __ANDROID__
+		updateTextInput();
+#endif
 		if (SDL_WaitEventTimeout(&event, 1))
 		{
 			switch (event.type)
@@ -429,6 +475,11 @@ REALIGN STDCALL BOOL GetMessageA_wrap(MSG *msg, void *hWnd, uint32_t wMsgFilterM
 					{
 						if (touchTimeStamp > 0 && tapEnterTimerId == 0 && SDL_GetTicks() - touchTimeStamp < 250)
 						{
+#ifdef __ANDROID__
+							if (textInputShown)
+								SDL_StartTextInput(); // Typing: a tap shows the keyboard again instead of pressing Enter
+							else
+#endif
 							tapEnterTimerId = SDL_AddTimer(1, tapEnterTimerCallback, NULL);
 						}
 						touchId = 0;
