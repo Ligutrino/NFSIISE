@@ -1044,6 +1044,17 @@ REALIGN STDCALL uint32_t DirectInputCreateA_wrap(MAYBE_THIS void *hInstance, uin
 
 	if (SDL_Init(SDL_INIT_JOYSTICK | SDL_INIT_HAPTIC) < 0)
 		fprintf(stderr, "SDL joystick and haptic init failed: %s\n", SDL_GetError());
+	else
+	{
+		const int32_t n = SDL_NumJoysticks();
+		int32_t i;
+		printf("Joysticks found by SDL: %d\n", n);
+		for (i = 0; i < n; ++i)
+		{
+			printf("  %d: \"%s\" at: %s\n", i, SDL_JoystickNameForIndex(i), SDL_JoystickPathForIndex(i));
+		}
+		fflush(stdout);
+	}
 
 	g_mainThread = SDL_ThreadID();
 
