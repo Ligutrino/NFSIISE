@@ -50,7 +50,12 @@
 
 #define USE_ORIGINAL_SPRING_VALUES 0
 
-static const char *g_joyPaths[2];
+static SDL_JoystickID g_joyIds[2] = {-1, -1};
+
+/* Devices which aren't usable as joystick (e.g. Android TV remote) - don't try to open them again */
+#define MAX_REJECTED_JOYS 16
+static SDL_JoystickID g_rejectedJoyIds[MAX_REJECTED_JOYS];
+static int32_t g_numRejectedJoys;
 static SDL_threadID g_mainThread;
 static uint8_t g_buttonsPressedCount[2][32];
 
@@ -182,6 +187,90 @@ static void maybeInitEffect(DirectInputDevice *dev, DirectInputEffect *eff)
 	}
 }
 
+static BOOL isJoyRejected(SDL_JoystickID id)
+{
+	int32_t i;
+	for (i = 0; i < g_numRejectedJoys && i < MAX_REJECTED_JOYS; ++i)
+	{
+		if (g_rejectedJoyIds[i] == id)
+			return true;
+	}
+	return false;
+}
+static void rejectJoy(SDL_JoystickID id)
+{
+	g_rejectedJoyIds[g_numRejectedJoys++ % MAX_REJECTED_JOYS] = id;
+}
+
+/*
+ * Open the best joystick which isn't already open at another index.
+ * Devices with less than 2 axes (e.g. TV remote controls, which SDL exposes as joysticks
+ * on Android TV / Google TV) are skipped, so they keep working as keyboard (arrows, Enter, Esc).
+ * Accelerometer (Android) is used only if nothing better is connected.
+ */
+static SDL_Joystick *openBestJoystick(SDL_JoystickID otherId, int32_t *sysIdx)
+{
+	SDL_Joystick *fallback = NULL;
+	int32_t fallbackIdx = -1;
+
+	const int32_t n = SDL_NumJoysticks();
+	int32_t i;
+	for (i = 0; i < n; ++i)
+	{
+		const SDL_JoystickID id = SDL_JoystickGetDeviceInstanceID(i);
+		if (id < 0 || id == otherId || isJoyRejected(id))
+			continue;
+
+		const char *name = SDL_JoystickNameForIndex(i);
+#ifndef __ANDROID__
+		if (name && strstr(name, "SynPS/2"))
+		{
+			rejectJoy(id);
+			continue;
+		}
+#endif
+
+		SDL_Joystick *joy = SDL_JoystickOpen(i);
+		if (!joy)
+		{
+			rejectJoy(id);
+			continue;
+		}
+
+		if (SDL_JoystickNumAxes(joy) < 2)
+		{
+			printf("Ignoring joystick \"%s\" at system index: %d (axes: %d, buttons: %d)\n", name ? name : "", i, SDL_JoystickNumAxes(joy), SDL_JoystickNumButtons(joy)); fflush(stdout);
+			SDL_JoystickClose(joy);
+			rejectJoy(id);
+			continue;
+		}
+
+#ifdef __ANDROID__
+		if (name && strcmp(name, "Android Accelerometer") == 0)
+		{
+			if (!fallback)
+			{
+				fallback = joy;
+				fallbackIdx = i;
+			}
+			else
+			{
+				SDL_JoystickClose(joy);
+			}
+			continue;
+		}
+#endif
+
+		if (fallback)
+			SDL_JoystickClose(fallback);
+		*sysIdx = i;
+		return joy;
+	}
+
+	*sysIdx = fallbackIdx;
+	return fallback;
+}
+
 static void ensureJoyOpen(DirectInputDevice *dev)
 {
 	int32_t joyIdx = dev->guid.b;
@@ -210,7 +299,7 @@ static void ensureJoyOpen(DirectInputDevice *dev)
 		SDL_JoystickClose(joy);
 		dev->joy = joy = NULL;
 
-		g_joyPaths[joyIdx] = NULL;
+		g_joyIds[joyIdx] = -1;
 
 		dev->rumble = false;
 
@@ -219,34 +308,15 @@ static void ensureJoyOpen(DirectInputDevice *dev)
 
 	if (!joy)
 	{
-		if (joyIdx == 1 && !g_joyPaths[0])
+		if (joyIdx == 1 && g_joyIds[0] < 0)
 			return; // First joystick not open - don't open second joystick
 
-		const int32_t n = SDL_NumJoysticks();
-		for (i = 0; i < n; ++i)
+		int32_t sysIdx = -1;
+		dev->joy = joy = openBestJoystick(g_joyIds[1 - joyIdx], &sysIdx);
+		if (joy)
 		{
-			const char *name = SDL_JoystickNameForIndex(i);
-#ifdef __ANDROID__
-			if (n > 1 && name && strcmp(name, "Android Accelerometer") == 0)
-				continue;
-#else
-			if (name && strstr(name, "SynPS/2"))
-				continue;
-#endif
-
-			const char *anotherPath = g_joyPaths[1 - joyIdx];
-			const char *path = SDL_JoystickPathForIndex(i);
-			if (anotherPath && strcmp(path, anotherPath) == 0)
-				continue; //Joystick already open at another index
-
-			dev->joy = joy = SDL_JoystickOpen(i);
-			if (dev->joy)
-			{
-				g_joyPaths[joyIdx] = path;
-				printf("Joystick \"%s\" opened at system index: %d at index: %d at: %s\n", SDL_JoystickName(joy), i, joyIdx, path); fflush(stdout);
-			}
-
-			break;
+			g_joyIds[joyIdx] = SDL_JoystickInstanceID(joy);
+			printf("Joystick \"%s\" opened at system index: %d at index: %d, axes: %d, buttons: %d, hats: %d\n", SDL_JoystickName(joy), sysIdx, joyIdx, SDL_JoystickNumAxes(joy), SDL_JoystickNumButtons(joy), SDL_JoystickNumHats(joy)); fflush(stdout);
 		}
 		if (!joy)
 			return;
@@ -547,7 +617,7 @@ MAYBE_STATIC REALIGN STDCALL uint32_t Release(void **this)
 			if (dinputDev->joy)
 				SDL_JoystickClose(dinputDev->joy);
 
-			g_joyPaths[joyIdx] = NULL;
+			g_joyIds[joyIdx] = -1;
 		}
 	}
 
@@ -986,6 +1056,18 @@ REALIGN STDCALL uint32_t DirectInputCreateA_wrap(MAYBE_THIS void *hInstance, uin
 
 	if (SDL_Init(SDL_INIT_JOYSTICK | SDL_INIT_HAPTIC) < 0)
 		fprintf(stderr, "SDL joystick and haptic init failed: %s\n", SDL_GetError());
+	else
+	{
+		const int32_t n = SDL_NumJoysticks();
+		int32_t i;
+		printf("Joysticks found by SDL: %d\n", n);
+		for (i = 0; i < n; ++i)
+		{
+			const char *name = SDL_JoystickNameForIndex(i);
+			printf("  %d: \"%s\"\n", i, name ? name : "");
+		}
+		fflush(stdout);
+	}
 
 	g_mainThread = SDL_ThreadID();
 

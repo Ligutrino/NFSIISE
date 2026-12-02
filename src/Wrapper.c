@@ -262,8 +262,60 @@ BOOL fixedFramebufferSize = false;
 BOOL framebufferLinearFiltering = true;
 #endif
 
+#ifdef __ANDROID__
+#include <android/log.h>
+#include <pthread.h>
+#include <unistd.h>
+
+/* Forward stdout and stderr to logcat (tag "NFSIISE"), otherwise they go nowhere on Android */
+static int g_logPipe[2];
+static void *logcatThread(void *arg)
+{
+	char buf[1024];
+	size_t len = 0;
+	ssize_t r;
+	(void)arg;
+	while ((r = read(g_logPipe[0], buf + len, sizeof(buf) - 1 - len)) > 0)
+	{
+		char *line = buf, *nl;
+		len += r;
+		buf[len] = '\0';
+		while ((nl = strchr(line, '\n')))
+		{
+			*nl = '\0';
+			__android_log_write(ANDROID_LOG_INFO, "NFSIISE", line);
+			line = nl + 1;
+		}
+		len -= line - buf;
+		memmove(buf, line, len);
+		if (len == sizeof(buf) - 1)
+		{
+			buf[len] = '\0';
+			__android_log_write(ANDROID_LOG_INFO, "NFSIISE", buf);
+			len = 0;
+		}
+	}
+	return NULL;
+}
+static void redirectOutputToLogcat()
+{
+	pthread_t thr;
+	setvbuf(stdout, NULL, _IOLBF, 0);
+	setvbuf(stderr, NULL, _IONBF, 0);
+	if (pipe(g_logPipe) != 0)
+		return;
+	dup2(g_logPipe[1], STDOUT_FILENO);
+	dup2(g_logPipe[1], STDERR_FILENO);
+	if (pthread_create(&thr, NULL, logcatThread, NULL) == 0)
+		pthread_detach(thr);
+}
+#endif
+
 static void initializeSDL2()
 {
+#ifdef __ANDROID__
+	redirectOutputToLogcat();
+#endif
 #ifdef NFS_CPP
 	extern const char *binaryGameVersion;
 	#define binaryGameVersion (*binaryGameVersion)

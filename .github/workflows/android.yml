@@ -1,0 +1,41 @@
+name: Android APK (armeabi-v7a)
+
+on:
+  push:
+    branches-ignore: [port-64bit]
+  workflow_dispatch:
+
+env:
+  SDL2_VERSION: 2.30.12
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: false
+
+      - name: Fetch C++ game code (32-bit)
+        run: git submodule update --init --depth 1 src/Cpp
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Download SDL2 source
+        run: |
+          curl -fsSL -o sdl.tar.gz "https://github.com/libsdl-org/SDL/releases/download/release-${SDL2_VERSION}/SDL2-${SDL2_VERSION}.tar.gz"
+          tar xzf sdl.tar.gz
+          ln -s "$PWD/SDL2-${SDL2_VERSION}" src/Android/app/jni/SDL
+
+      - name: Build APK
+        run: |
+          export ANDROID_HOME="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          ./compile_nfs android
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nfs2se-android-armeabi-v7a
+          path: src/Android/app/build/outputs/apk/debug/app-debug.apk
