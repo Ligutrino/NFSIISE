@@ -753,6 +753,10 @@ void WrapperInit(void)
 			else if (!strncasecmp("LinuxCOM4=", line, 10))
 				serialPort[3] = strdup(line + 10);
 #endif
+#ifndef WIN32
+			else if (!strncasecmp("JoystickDebug=", line, 14))
+				setenv("NFS_JOY_DEBUG", line + 14, 1); /* Same as NFS_JOY_DEBUG=1, for Android */
+#endif
 #ifdef __ANDROID__
 			else if (!strncasecmp("AccelerometerAsJoystick=", line, 24))
 				SDL_SetHint(SDL_HINT_ACCELEROMETER_AS_JOYSTICK, line + 24);
