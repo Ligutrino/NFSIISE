@@ -82,6 +82,8 @@
 #	Tilt in degrees ignored around the center (default: 2)
 #TiltInvert (Android):
 #	1 - Invert tilt steering direction
+#JoystickDebug:
+#	1 - Print joystick axes and buttons to the log once per second (same as NFS_JOY_DEBUG=1)
 #LinearSoundInterpolation:
 #	0 - Original samplerate - 22050Hz (system-dependent resampling, default)
 #	1 - Linear interpolated sound to 44100Hz (forced artificial highs)
