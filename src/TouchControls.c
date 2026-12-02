@@ -24,6 +24,8 @@
 
 #include <string.h>
 #include <strings.h>
+#include <ctype.h>
+#include <stdio.h>
 #include <math.h>
 
 #define ACCELEROMETER_NAME "Android Accelerometer"
@@ -824,7 +826,7 @@ static void paintSegment(Canvas *c, float x0, float y0, float x1, float y1, floa
 	paint(c, sdSegment, p, SDL_min(x0, x1) - width, SDL_min(y0, y1) - width, SDL_max(x0, x1) + width, SDL_max(y0, y1) + width, 0.0f, color);
 }
 
-/* 5x7 font, only the letters used by the labels */
+/* 5x7 font, capital letters without accents */
 static const struct
 {
 	char ch;
@@ -836,20 +838,38 @@ static const struct
 	{'D', {0x1E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1E}},
 	{'E', {0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F}},
 	{'F', {0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10}},
+	{'G', {0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F}},
+	{'H', {0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11}},
 	{'I', {0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E}},
+	{'J', {0x07, 0x02, 0x02, 0x02, 0x02, 0x12, 0x0C}},
+	{'K', {0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11}},
 	{'L', {0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F}},
 	{'M', {0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11}},
 	{'N', {0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11}},
 	{'O', {0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E}},
 	{'P', {0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10}},
+	{'Q', {0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D}},
 	{'R', {0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11}},
 	{'S', {0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E}},
 	{'T', {0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04}},
+	{'U', {0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E}},
 	{'V', {0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04}},
+	{'W', {0x11, 0x11, 0x11, 0x15, 0x15, 0x15, 0x0A}},
+	{'X', {0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11}},
 	{'Y', {0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04}},
+	{'Z', {0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F}},
 };
 
 /* Text centered at (cx, cy), "cell" is the size of one font pixel */
+static void paintText(Canvas *c, const char *text, float cx, float cy, float cell, const float *color);
+/* Like paintText, but makes the text smaller when it is wider than maxWidth */
+static void paintTextFit(Canvas *c, const char *text, float cx, float cy, float cell, float maxWidth, const float *color)
+{
+	const int32_t len = strlen(text);
+	if (len > 0)
+		cell = SDL_min(cell, floorf(maxWidth / (len * 6 - 1)));
+	paintText(c, text, cx, cy, cell, color);
+}
 static void paintText(Canvas *c, const char *text, float cx, float cy, float cell, const float *color)
 {
 	const int32_t len = strlen(text);
@@ -882,6 +902,57 @@ static void paintText(Canvas *c, const char *text, float cx, float cy, float cel
 			break;
 		}
 	}
+}
+
+/* Labels in the language of the game (first line of "install.win") */
+enum
+{
+	L_GAS, L_BRAKE, L_HANDBRAKE1, L_HANDBRAKE2, L_VIEW, L_LOOKBACK1, L_LOOKBACK2, L_HORN, L_WHEEL, L_TILT, L_ACCEPT,
+	L_COUNT
+};
+static const struct
+{
+	const char *language;
+	const char *text[L_COUNT];
+} g_labels[] = {
+	{"english", {"GAS", "BRAKE", "HAND", "BRAKE", "VIEW", "LOOK", "BACK", "HORN", "WHEEL", "TILT", "ACCEPT"}},
+	{"spanish", {"ACELERAR", "FRENO", "FRENO", "DE MANO", "VISTA", "MIRAR", "ATRAS", "BOCINA", "VOLANTE", "INCLINAR", "ACEPTAR"}},
+	{"french",  {"ACCELERER", "FREIN", "FREIN", "A MAIN", "VUE", "REGARD", "ARRIERE", "KLAXON", "VOLANT", "INCLINER", "VALIDER"}},
+	{"german",  {"GAS", "BREMSE", "HAND", "BREMSE", "KAMERA", "BLICK", "ZURUECK", "HUPE", "LENKRAD", "NEIGEN", "OK"}},
+	{"italian", {"ACCELERA", "FRENO", "FRENO", "A MANO", "VISTA", "GUARDA", "DIETRO", "CLACSON", "VOLANTE", "INCLINA", "CONFERMA"}},
+	{"swedish", {"GAS", "BROMS", "HAND", "BROMS", "VY", "TITTA", "BAKAT", "TUTA", "RATT", "LUTA", "OK"}},
+};
+static int32_t g_language = -1;
+
+static const char *label(int32_t id)
+{
+	if (g_language < 0)
+	{
+		/* e.g. "400 english", the game runs in its data directory */
+		FILE *f = fopen("install.win", "rb");
+		char line[128] = {0};
+		int32_t i;
+		g_language = 0;
+		if (f)
+		{
+			if (fgets(line, sizeof line, f))
+			{
+				for (i = 0; line[i]; ++i)
+					line[i] = tolower((unsigned char)line[i]);
+				for (i = 0; i < (int32_t)(sizeof g_labels / sizeof *g_labels); ++i)
+				{
+					if (strstr(line, g_labels[i].language))
+					{
+						g_language = i;
+						break;
+					}
+				}
+			}
+			fclose(f);
+		}
+		printf("Touch controls: labels in %s\n", g_labels[g_language].language); fflush(stdout);
+	}
+	return g_labels[g_language].text[id];
 }
 
 static const float g_colBg[4]      = {0.0f, 0.0f, 0.0f, 0.35f};
@@ -1045,18 +1116,18 @@ static void paintPedal(Canvas *c, int32_t ctrl, BOOL on, float u)
 		case C_GAS:
 			paintRoundRect(c, cx, cy, hw, hh, 28.0f * u, 0.0f, on ? g_colBgOn : g_colBg);
 			paintRoundRect(c, cx, cy, hw, hh, 28.0f * u, 2.0f * u, g_colBorder);
-			paintText(c, "ACELERAR", cx, cy, 2.5f * u, fg);
+			paintTextFit(c, label(L_GAS), cx, cy, 2.5f * u, 2.0f * hw - 16.0f * u, fg);
 			break;
 		case C_BRAKE:
 			paintRoundRect(c, cx, cy, hw, hh, 24.0f * u, 0.0f, on ? g_colBgOn : g_colBg);
 			paintRoundRect(c, cx, cy, hw, hh, 24.0f * u, 2.0f * u, g_colBorder);
-			paintText(c, "FRENO", cx, cy, 3.0f * u, fg);
+			paintTextFit(c, label(L_BRAKE), cx, cy, 3.0f * u, 2.0f * hw - 16.0f * u, fg);
 			break;
 		case C_HANDBRAKE:
 			paintRoundRect(c, cx, cy, hw, hh, 18.0f * u, 0.0f, on ? g_colBgOn : g_colBg);
 			paintRoundRect(c, cx, cy, hw, hh, 18.0f * u, 2.0f * u, g_colBorder);
-			paintText(c, "FRENO", cx, cy - 10.0f * u, 2.2f * u, fg);
-			paintText(c, "DE MANO", cx, cy + 10.0f * u, 2.2f * u, fg);
+			paintTextFit(c, label(L_HANDBRAKE1), cx, cy - 10.0f * u, 2.2f * u, 2.0f * hw - 16.0f * u, fg);
+			paintTextFit(c, label(L_HANDBRAKE2), cx, cy + 10.0f * u, 2.2f * u, 2.0f * hw - 16.0f * u, fg);
 			break;
 		case C_CAMERA:
 			paintRoundRect(c, cx, cy, hw, hh, 18.0f * u, 0.0f, on ? g_colBgOn : g_colBg);
@@ -1067,30 +1138,33 @@ static void paintPedal(Canvas *c, int32_t ctrl, BOOL on, float u)
 				paintRoundRect(c, ix, cy + 2.0f * s, 13.0f * s, 9.0f * s, 2.0f * s, 2.5f * s, fg);
 				paintRoundRect(c, ix, cy - 8.5f * s, 5.0f * s, 2.5f * s, 1.0f * s, 0.0f, fg);
 				paintCircle(c, ix, cy + 2.0f * s, 4.5f * s, 2.5f * s, fg);
-				paintText(c, "VISTA", cx + 22.0f * u, cy, 2.5f * u, fg);
+				{
+					const float x0 = ix + 18.0f * u, x1 = cx + hw - 10.0f * u;
+					paintTextFit(c, label(L_VIEW), (x0 + x1) / 2.0f, cy, 2.5f * u, x1 - x0, fg);
+				}
 			}
 			break;
 		case C_MENUOK:
 			paintRoundRect(c, cx, cy, hw, hh, 28.0f * u, 0.0f, on ? g_colBgOn : g_colBg);
 			paintRoundRect(c, cx, cy, hw, hh, 28.0f * u, 2.0f * u, g_colBorder);
-			paintText(c, "ACEPTAR", cx, cy, 2.5f * u, fg); /* At the place of the gas pedal, accepts like a tap */
+			paintTextFit(c, label(L_ACCEPT), cx, cy, 2.5f * u, 2.0f * hw - 16.0f * u, fg); /* At the place of the gas pedal, accepts like a tap */
 			break;
 		case C_LOOKBACK:
 			paintRoundRect(c, cx, cy, hw, hh, 18.0f * u, 0.0f, on ? g_colBgOn : g_colBg);
 			paintRoundRect(c, cx, cy, hw, hh, 18.0f * u, 2.0f * u, g_colBorder);
-			paintText(c, "MIRAR", cx, cy - 10.0f * u, 2.2f * u, fg);
-			paintText(c, "ATRAS", cx, cy + 10.0f * u, 2.2f * u, fg);
+			paintTextFit(c, label(L_LOOKBACK1), cx, cy - 10.0f * u, 2.2f * u, 2.0f * hw - 16.0f * u, fg);
+			paintTextFit(c, label(L_LOOKBACK2), cx, cy + 10.0f * u, 2.2f * u, 2.0f * hw - 16.0f * u, fg);
 			break;
 		case C_HORN:
 			paintRoundRect(c, cx, cy, hw, hh, 18.0f * u, 0.0f, on ? g_colBgOn : g_colBg);
 			paintRoundRect(c, cx, cy, hw, hh, 18.0f * u, 2.0f * u, g_colBorder);
-			paintText(c, "BOCINA", cx, cy, 2.5f * u, fg);
+			paintTextFit(c, label(L_HORN), cx, cy, 2.5f * u, 2.0f * hw - 16.0f * u, fg);
 			break;
 		case C_STEERMODE:
 			/* "on" is the tilt mode here */
 			paintRoundRect(c, cx, cy, hw, hh, hh, 0.0f, g_colBg);
 			paintRoundRect(c, cx, cy, hw, hh, hh, 2.0f * u, g_colBorder);
-			paintText(c, on ? "INCLINAR" : "VOLANTE", cx, cy, 2.2f * u, g_colText);
+			paintTextFit(c, label(on ? L_TILT : L_WHEEL), cx, cy, 2.2f * u, 2.0f * hw - 24.0f * u, g_colText);
 			break;
 	}
 }

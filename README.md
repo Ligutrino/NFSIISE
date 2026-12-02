@@ -41,6 +41,8 @@ This fork (branch `armeabi-v7a`) builds an Android APK of the C++ translation fo
 
 The controls appear after the first touch of the screen, only when no gamepad is connected, and only in the race and in the pause menu. A key press on a keyboard hides them until the next touch.
 
+The labels follow the game language from `install.win` (English, French, German, Italian, Spanish, Swedish); the Spanish names are used below.
+
 They work as a virtual joystick named "NFSIISE Touch Controls", so the game must use a joystick:
 
 1. In the game controls menu select the joystick for player 1.

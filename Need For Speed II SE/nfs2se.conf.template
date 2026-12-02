@@ -80,6 +80,7 @@
 #	    Pause menu: up / down arrows, the wheel as left / right (volumes, yes / no) and ACEPTAR (Enter),
 #	          a tap anywhere else is Enter too. The pause is followed by Back / Escape and Enter.
 #	    Reverse with the automatic transmission: shift down while stopped, then accelerate.
+#	    The labels use the game language (first line of "install.win"), Spanish names are shown here.
 #TouchSteering (Android):
 #	wheel - Half steering wheel moved with the thumb (default)
 #	tilt  - Tilt the device like a steering wheel
