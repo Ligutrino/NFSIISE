@@ -535,7 +535,7 @@ void touchControlsKeyDown(const SDL_Event *event)
 	{
 		if (!g_hiddenByKey && g_touchSeen)
 		{
-			printf("Touch controls: hidden after key press (touch the screen to show them again)\n"); fflush(stdout);
+			printf("Touch controls: hidden after key press 0x%X (touch the screen to show them again)\n", (unsigned)event->key.keysym.sym); fflush(stdout);
 		}
 		g_hiddenByKey = true;
 	}
@@ -911,7 +911,14 @@ static void paintPedal(Canvas *c, int32_t ctrl, BOOL on, float u)
 		case C_CAMERA:
 			paintRoundRect(c, cx, cy, hw, hh, 18.0f * u, 0.0f, on ? g_colBgOn : g_colBg);
 			paintRoundRect(c, cx, cy, hw, hh, 18.0f * u, 2.0f * u, g_colBorder);
-			paintText(c, "VISTA", cx, cy, 3.0f * u, fg);
+			{
+				/* Camera icon and label */
+				const float s = 1.1f * u, ix = cx - 52.0f * u;
+				paintRoundRect(c, ix, cy + 2.0f * s, 13.0f * s, 9.0f * s, 2.0f * s, 2.5f * s, fg);
+				paintRoundRect(c, ix, cy - 8.5f * s, 5.0f * s, 2.5f * s, 1.0f * s, 0.0f, fg);
+				paintCircle(c, ix, cy + 2.0f * s, 4.5f * s, 2.5f * s, fg);
+				paintText(c, "VISTA", cx + 22.0f * u, cy, 2.5f * u, fg);
+			}
 			break;
 		case C_STEERMODE:
 			/* "on" is the tilt mode here */

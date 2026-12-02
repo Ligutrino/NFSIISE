@@ -797,8 +797,16 @@ MAYBE_STATIC REALIGN STDCALL uint32_t GetDeviceState(DirectInputDevice **this, u
 	if (!data || cbData != sizeof(DIJOYSTATE) || (*this)->guid.a != JOYSTICK)
 		return 0;
 
+	static uint32_t g_callsGame, g_callsMain;
 	if (SDL_ThreadID() != g_mainThread)
+	{
 		g_lastGameThreadPoll = SDL_GetTicks() | 1; /* The game polls joysticks from its own thread only during the race */
+		++g_callsGame;
+	}
+	else
+	{
+		++g_callsMain;
+	}
 
 	DIJOYSTATE *joyState = (DIJOYSTATE *)data;
 	SDL_memset4(joyState->axes, 0x8000, 8);
@@ -941,7 +949,8 @@ MAYBE_STATIC REALIGN STDCALL uint32_t GetDeviceState(DirectInputDevice **this, u
 		printf("[joy %d] game axes:", joyIdx);
 		for (i = 0; i < 8; ++i)
 			printf(" %d", joyState->axes[i]);
-		printf(" (%s, %s thread)\n", (isGameThread || delayButtons || (numHats <= 0 && !joystickDisableAxesInMenu)) ? "axes on" : "axes off in menu", isGameThread ? "game" : "main");
+		printf(" (%s, %s thread, calls/s game: %u main: %u)\n", (isGameThread || delayButtons || (numHats <= 0 && !joystickDisableAxesInMenu)) ? "axes on" : "axes off in menu", isGameThread ? "game" : "main", g_callsGame, g_callsMain);
+		g_callsGame = g_callsMain = 0;
 		fflush(stdout);
 	}
 
