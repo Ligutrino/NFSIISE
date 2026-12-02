@@ -932,6 +932,14 @@ REALIGN int32_t SDL_NumJoysticks_wrap(void)
 int main(int argc, char *argv[])
 {
 	void nfs2seEntrypoint();
+#ifdef NFS_GUEST_ARENA
+	if (!nfs_guest_arena_ok())
+	{
+		fprintf(stderr, "Cannot map game memory below 4 GiB\n");
+		SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "NFSIISE", "Cannot map game memory below 4 GiB.", NULL);
+		return 1;
+	}
+#endif
 	nfs2seEntrypoint();
 	return 0;
 }

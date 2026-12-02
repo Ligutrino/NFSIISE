@@ -25,7 +25,9 @@
 #ifdef NFS_GUEST_ARENA
 	typedef uint32_t gptr_t;
 
-	int nfs_guest_arena_init(uintptr_t base, uintptr_t size, uintptr_t heapOffset);
+	uintptr_t nfs_guest_arena_reserve(uintptr_t preferredBase);
+	int nfs_guest_arena_init(uintptr_t heapOffset);
+	int nfs_guest_arena_ok(void);
 	void *nfs_guest_malloc(size_t size);
 	void *nfs_guest_calloc(size_t num, size_t size);
 	void *nfs_guest_realloc(void *ptr, size_t size);

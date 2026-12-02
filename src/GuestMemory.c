@@ -91,22 +91,122 @@ static void setSize(Chunk *c, size_t size, size_t inUse)
 		g_topPrevSize = size;
 }
 
-int nfs_guest_arena_init(uintptr_t base, uintptr_t size, uintptr_t heapOffset)
+#ifdef __ANDROID__
+	#include <android/log.h>
+	#define ARENA_LOG(...) __android_log_print(ANDROID_LOG_INFO, "NFSIISE", __VA_ARGS__)
+#else
+	#define ARENA_LOG(...) fprintf(stderr, __VA_ARGS__)
+#endif
+
+static size_t g_arenaSize;
+
+static void *tryMap(uintptr_t base, uintptr_t size)
 {
 	void *addr = mmap((void *)base, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED_NOREPLACE, -1, 0);
-	if (addr == MAP_FAILED || (uintptr_t)addr != base)
+	if (addr == MAP_FAILED)
+		return NULL;
+	if ((uintptr_t)addr != base) // Old kernels ignore MAP_FIXED_NOREPLACE and treat the address as a hint
 	{
-		fprintf(stderr, "Cannot map game memory at 0x%08lX (size 0x%08lX)\n", (unsigned long)base, (unsigned long)size);
-		if (addr != MAP_FAILED)
-			munmap(addr, size);
+		munmap(addr, size);
+		return NULL;
+	}
+	return addr;
+}
+
+/* Find a free range of "size" bytes in [lo, hi) using /proc/self/maps */
+static uintptr_t findGap(uintptr_t lo, uintptr_t hi, uintptr_t size, uintptr_t align)
+{
+	FILE *f = fopen("/proc/self/maps", "r");
+	if (!f)
+		return 0;
+	uintptr_t cur = lo;
+	char line[512];
+	uintptr_t found = 0;
+	for (;;)
+	{
+		unsigned long long b = 0, e = 0;
+		int more = fgets(line, sizeof line, f) != NULL;
+		if (more && sscanf(line, "%llx-%llx", &b, &e) != 2)
+			continue;
+		if (!more)
+			b = e = hi;
+		uintptr_t gapEnd = b < hi ? (uintptr_t)b : hi;
+		uintptr_t start = (cur + align - 1) & ~(align - 1);
+		if (start < gapEnd && gapEnd - start >= size)
+		{
+			found = start;
+			break;
+		}
+		if (!more || e >= hi)
+			break;
+		if (e > cur)
+			cur = (uintptr_t)e;
+	}
+	fclose(f);
+	return found;
+}
+
+/*
+ * Reserve the guest arena. The game keeps addresses in signed 32-bit registers, so the
+ * arena must be below 2 GiB (4 GiB as a last resort). On Android this part of the address
+ * space is shared with the Java heap (ART keeps it below 4 GiB), so the address is chosen
+ * at run time from the free ranges instead of being fixed.
+ */
+uintptr_t nfs_guest_arena_reserve(uintptr_t preferredBase)
+{
+	static const uintptr_t sizes[] = {0x40000000u, 0x20000000u, 0x10000000u, 0x08000000u};
+	const uintptr_t align = 0x100000u;
+	const uintptr_t lo = 0x02000000u; // Above the function IDs (0x01000000...)
+	const uintptr_t limits[] = {0x80000000u, 0xFFFFFFFFu};
+
+	if (preferredBase && tryMap(preferredBase, sizes[0]))
+	{
+		g_arenaBegin = (uint8_t *)preferredBase;
+		g_arenaSize = sizes[0];
+	}
+	/* Prefer a smaller arena below 2 GiB over a bigger one above it */
+	for (size_t l = 0; l < 2 && !g_arenaBegin; ++l)
+	{
+		for (size_t s = 0; s < sizeof sizes / sizeof *sizes && !g_arenaBegin; ++s)
+		{
+			for (int attempt = 0; attempt < 8; ++attempt) // Retry if something else mapped the gap meanwhile
+			{
+				const uintptr_t base = findGap(lo, limits[l], sizes[s], align);
+				if (!base)
+					break;
+				if (tryMap(base, sizes[s]))
+				{
+					g_arenaBegin = (uint8_t *)base;
+					g_arenaSize = sizes[s];
+					break;
+				}
+			}
+		}
+	}
+
+	if (!g_arenaBegin)
+	{
+		ARENA_LOG("Cannot map game memory: no free range below 4 GiB\n");
 		return 0;
 	}
-	g_arenaBegin = (uint8_t *)base;
-	g_arenaEnd = (uint8_t *)base + size;
-	g_heapBegin = g_top = (uint8_t *)((base + heapOffset + ALIGNMENT - 1) & ~(uintptr_t)(ALIGNMENT - 1));
+	g_arenaEnd = g_arenaBegin + g_arenaSize;
+	ARENA_LOG("Game memory at 0x%08lX, size %lu MiB\n", (unsigned long)(uintptr_t)g_arenaBegin, (unsigned long)(g_arenaSize >> 20));
+	return (uintptr_t)g_arenaBegin;
+}
+
+int nfs_guest_arena_init(uintptr_t heapOffset)
+{
+	if (!g_arenaBegin || heapOffset >= g_arenaSize)
+		return 0;
+	g_heapBegin = g_top = (uint8_t *)(((uintptr_t)g_arenaBegin + heapOffset + ALIGNMENT - 1) & ~(uintptr_t)(ALIGNMENT - 1));
 	g_freeList = NULL;
 	g_topPrevSize = 0;
 	return 1;
+}
+
+int nfs_guest_arena_ok(void)
+{
+	return g_heapBegin != NULL;
 }
 
 static void *guestMallocLocked(size_t size)
