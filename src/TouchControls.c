@@ -7,7 +7,7 @@
  * joystick when no real gamepad is connected. Its layout mimics a gamepad on
  * Android, so the in-game joystick configuration of a real gamepad also works:
  *   axis 0 - steering (half wheel or tilt), axis 4 - brake (L trigger), axis 5 - gas (R trigger)
- *   buttons - handbrake, gear up, gear down, camera (configurable, see TouchButtons)
+ *   buttons - handbrake, gear up, gear down, camera, look back, horn (configurable, see TouchButtons)
  * Pause sends the Android Back key (Escape).
  *
  * The controls are visible when the screen was touched, no real gamepad is open,
@@ -40,6 +40,8 @@ enum
 	C_GEARDOWN,
 	C_PAUSE,
 	C_CAMERA,
+	C_LOOKBACK,
+	C_HORN,
 	C_STEERMODE, /* Wheel / tilt switch, only with an accelerometer */
 	C_COUNT
 };
@@ -50,6 +52,8 @@ enum
 	B_GEARUP,
 	B_GEARDOWN,
 	B_CAMERA,
+	B_LOOKBACK,
+	B_HORN,
 	B_COUNT
 };
 
@@ -61,7 +65,7 @@ static int32_t g_scale = 100;
 static int32_t g_tiltSensitivity = 25;
 static int32_t g_tiltDeadzone = 2;
 static BOOL g_tiltInvert = false;
-static int32_t g_buttons[B_COUNT] = {0, 10, 9, 3};
+static int32_t g_buttons[B_COUNT] = {0, 10, 9, 3, 1, 2};
 
 /* State, written by the main thread, read by the game thread */
 static volatile BOOL g_touchSeen, g_hiddenByKey;
@@ -146,6 +150,17 @@ static void computeLayout(int32_t w, int32_t h, Layout *l)
 	l->rects[C_CAMERA].x1 = w - 36.0f * u;
 	l->rects[C_CAMERA].y0 = h - 468.0f * u;
 	l->rects[C_CAMERA].y1 = h - 396.0f * u;
+
+	/* Column above the brake */
+	l->rects[C_HORN].x0 = w - 356.0f * u;
+	l->rects[C_HORN].x1 = w - 216.0f * u;
+	l->rects[C_HORN].y0 = h - 372.0f * u;
+	l->rects[C_HORN].y1 = h - 300.0f * u;
+
+	l->rects[C_LOOKBACK].x0 = w - 356.0f * u;
+	l->rects[C_LOOKBACK].x1 = w - 216.0f * u;
+	l->rects[C_LOOKBACK].y0 = h - 468.0f * u;
+	l->rects[C_LOOKBACK].y1 = h - 396.0f * u;
 
 	l->rects[C_STEERMODE].x0 = 24.0f * u;
 	l->rects[C_STEERMODE].x1 = 184.0f * u;
@@ -256,7 +271,7 @@ static void SDLCALL virtualJoystickUpdate(void *userdata)
 		SDL_JoystickSetVirtualButton(g_virtJoy, i, SDL_RELEASED);
 	if (visible)
 	{
-		const int32_t ctrls[B_COUNT] = {C_HANDBRAKE, C_GEARUP, C_GEARDOWN, C_CAMERA};
+		const int32_t ctrls[B_COUNT] = {C_HANDBRAKE, C_GEARUP, C_GEARDOWN, C_CAMERA, C_LOOKBACK, C_HORN};
 		for (i = 0; i < B_COUNT; ++i)
 		{
 			if (g_buttons[i] >= 0 && g_buttons[i] < 15 && g_pressed[ctrls[i]])
@@ -554,7 +569,7 @@ BOOL touchControlsParseConf(const char *line)
 	else if (!strncasecmp("TouchScale=", line, 11))
 		g_scale = SDL_clamp(atoi(line + 11), 50, 200);
 	else if (!strncasecmp("TouchButtons=", line, 13))
-		sscanf(line + 13, "%d,%d,%d,%d", &g_buttons[0], &g_buttons[1], &g_buttons[2], &g_buttons[3]);
+		sscanf(line + 13, "%d,%d,%d,%d,%d,%d", &g_buttons[0], &g_buttons[1], &g_buttons[2], &g_buttons[3], &g_buttons[4], &g_buttons[5]);
 	else if (!strncasecmp("TiltSensitivity=", line, 16))
 		g_tiltSensitivity = SDL_clamp(atoi(line + 16), 5, 90);
 	else if (!strncasecmp("TiltDeadzone=", line, 13))
@@ -575,9 +590,9 @@ void touchControlsConfLoaded(void)
 	}
 	if (g_tiltDeadzone >= g_tiltSensitivity)
 		g_tiltDeadzone = g_tiltSensitivity - 1;
-	printf("Touch controls: %s, steering: %s, opacity: %d%%, scale: %d%%, buttons: %d,%d,%d,%d\n",
+	printf("Touch controls: %s, steering: %s, opacity: %d%%, scale: %d%%, buttons: %d,%d,%d,%d,%d,%d\n",
 		g_mode ? "auto" : "disabled", g_tiltSteering ? "tilt" : "wheel", g_opacity, g_scale,
-		g_buttons[0], g_buttons[1], g_buttons[2], g_buttons[3]);
+		g_buttons[0], g_buttons[1], g_buttons[2], g_buttons[3], g_buttons[4], g_buttons[5]);
 	fflush(stdout);
 }
 
@@ -682,6 +697,7 @@ static const struct
 	uint8_t rows[7];
 } g_font[] = {
 	{'A', {0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11}},
+	{'B', {0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E}},
 	{'C', {0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E}},
 	{'D', {0x1E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1E}},
 	{'E', {0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F}},
@@ -920,6 +936,17 @@ static void paintPedal(Canvas *c, int32_t ctrl, BOOL on, float u)
 				paintText(c, "VISTA", cx + 22.0f * u, cy, 2.5f * u, fg);
 			}
 			break;
+		case C_LOOKBACK:
+			paintRoundRect(c, cx, cy, hw, hh, 18.0f * u, 0.0f, on ? g_colBgOn : g_colBg);
+			paintRoundRect(c, cx, cy, hw, hh, 18.0f * u, 2.0f * u, g_colBorder);
+			paintText(c, "MIRAR", cx, cy - 10.0f * u, 2.2f * u, fg);
+			paintText(c, "ATRAS", cx, cy + 10.0f * u, 2.2f * u, fg);
+			break;
+		case C_HORN:
+			paintRoundRect(c, cx, cy, hw, hh, 18.0f * u, 0.0f, on ? g_colBgOn : g_colBg);
+			paintRoundRect(c, cx, cy, hw, hh, 18.0f * u, 2.0f * u, g_colBorder);
+			paintText(c, "BOCINA", cx, cy, 2.5f * u, fg);
+			break;
 		case C_STEERMODE:
 			/* "on" is the tilt mode here */
 			paintRoundRect(c, cx, cy, hw, hh, hh, 0.0f, g_colBg);
@@ -975,7 +1002,7 @@ static void createTextures(const Layout *l)
 		for (on = 0; on < 2; ++on)
 		{
 			c = newCanvas(r->x1 - r->x0, r->y1 - r->y0);
-			if (ctrl == C_GAS || ctrl == C_BRAKE || ctrl == C_HANDBRAKE || ctrl == C_CAMERA || ctrl == C_STEERMODE)
+			if (ctrl != C_GEARUP && ctrl != C_GEARDOWN && ctrl != C_PAUSE)
 				paintPedal(&c, ctrl, on, u);
 			else
 				paintRoundButton(&c, ctrl, on, u);
@@ -1016,27 +1043,8 @@ void touchControlsRender(int32_t width, int32_t height)
 	float alpha, steer, sn, cs;
 	int32_t ctrl;
 
-	static uint32_t dbgLast, dbgCalls, dbgDrawn;
-	const uint32_t dbgNow = SDL_GetTicks();
-	++dbgCalls;
-	if (dbgNow - dbgLast >= 1000)
-	{
-		GLint fb = -1, prog = -1, vp[4] = {0}, mask[4] = {0};
-		glGetIntegerv(GL_FRAMEBUFFER_BINDING, &fb);
-		glGetIntegerv(GL_CURRENT_PROGRAM, &prog);
-		glGetIntegerv(GL_VIEWPORT, vp);
-		glGetIntegerv(GL_COLOR_WRITEMASK, mask);
-		printf("Touch controls render: calls/s %u, drawn %u, %dx%d, fb %d, program %d, viewport %d,%d %dx%d, color mask %d%d%d%d, blend %d, depth %d, cull %d, stencil %d, glError 0x%X, thread %lu\n",
-			dbgCalls, dbgDrawn, width, height, fb, prog, vp[0], vp[1], vp[2], vp[3], mask[0], mask[1], mask[2], mask[3],
-			glIsEnabled(GL_BLEND), glIsEnabled(GL_DEPTH_TEST), glIsEnabled(GL_CULL_FACE), glIsEnabled(GL_STENCIL_TEST), glGetError(), SDL_ThreadID());
-		fflush(stdout);
-		dbgLast = dbgNow;
-		dbgCalls = dbgDrawn = 0;
-	}
-
 	if (!overlayVisible() || width <= 0 || height <= 0)
 		return;
-	++dbgDrawn;
 
 	if (!g_program && !createProgram())
 	{
@@ -1104,16 +1112,6 @@ void touchControlsRender(int32_t width, int32_t height)
 	glDisableVertexAttribArray(g_aUVLoc);
 	glBindTexture(GL_TEXTURE_2D, 0);
 	glDisable(GL_BLEND);
-
-	{
-		const GLenum err = glGetError();
-		static GLenum lastErr;
-		if (err != lastErr)
-		{
-			printf("Touch controls render: glError after drawing 0x%X\n", err); fflush(stdout);
-			lastErr = err;
-		}
-	}
 }
 
 void touchControlsGlDestroy(void)

@@ -75,7 +75,7 @@
 #TouchScale (Android):
 #	Size of the on-screen controls in percent (default: 100)
 #TouchButtons (Android):
-#	Joystick buttons for handbrake, gear up, gear down and camera (default: 0,10,9,3, like A, RB, LB, Y on a gamepad)
+#	Joystick buttons for handbrake, gear up, gear down, camera, look back and horn (default: 0,10,9,3,1,2, like A, RB, LB, Y, B, X on a gamepad)
 #TiltSensitivity (Android):
 #	Tilt in degrees for full steering (default: 25)
 #TiltDeadzone (Android):
@@ -119,7 +119,7 @@ TouchControls=1
 TouchSteering=wheel
 TouchOpacity=80
 TouchScale=100
-TouchButtons=0,10,9,3
+TouchButtons=0,10,9,3,1,2
 TiltSensitivity=25
 TiltDeadzone=2
 TiltInvert=0
