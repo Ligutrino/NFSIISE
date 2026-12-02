@@ -43,47 +43,65 @@
 #Joystick0Axes2:
 #	Specify which axes will be used in game for first joystick. NFS2SE supports only 6 axes (e.g. 0,12,13,14,-1,-1:0,1,1,1,0,0)
 #	The numbers after colon chooses axis type (0 - normal axis, 1 - half axis, -1 - inverted half axis)
+#	Android gamepads: triggers are axes 4 and 5 and rest at -32768, use "0,1,2,3,4,5:0,0,0,0,1,1" (half axes)
 #Joystick1Axes2:
 #	Specify which axes will be used in game for second joystick (see above)
 #Joystick0DPadButtons:
-#	Specify which buttons will be used as right, left, up, down keys for first joystick
+#	Specify which buttons will be used as right, left, down, up keys for first joystick
 #	Press the button in game controls setup and look at the letter (e.g. 14,13,12,11)
+#	Android turns the D-pad of a gamepad into buttons 11 (up), 12 (down), 13 (left), 14 (right): use 14,13,12,11
 #	Buttons are counted from 0, so 'A' letter is 0, 'G' letter is 6, etc (-1 - don't use)
 #Joystick1DPadButtons:
-#	Specify which buttons will be used as right, left, up, down keys for second joystick (see above)
+#	Specify which buttons will be used as right, left, down, up keys for second joystick (see above)
 #Joystick0EscButton:
-#	Specify which button will be used as Escape key for first joystick (see above, e.g. 6)
+#	Specify which button will be used as Escape key for first joystick (see above, e.g. 6, Start on Android)
 #Joystick1EscButton:
 #	Specify which button will be used as Escape key for second joystick (see above)
 #Joystick0ResetButton:
-#	Specify which button on first joystick will be used as F11 key (car reset, see above, e.g. 4)
+#	Specify which button on first joystick will be used as F11 key (car reset, see above, e.g. 4, Select / Back on Android)
 #Joystick1ResetButton:
 #	Specify which button on second joystick will be used as F12 key (car reset, see above)
-#AccelerometerAsJoystick:
-#	Use accelerometer on Android as 3-axis joystick if no other joystick is connected (1 - use, default)
-#	Not used as a game joystick when "TouchControls" is enabled
+#AccelerometerAsJoystick (Android):
+#	0 - Don't use the accelerometer as a joystick
+#	1 - Use the accelerometer as a 3-axis joystick if no other joystick is connected (default)
+#	The accelerometer is never a game joystick when "TouchControls" is enabled (tilt steering uses it instead).
+#	A real gamepad always replaces the accelerometer and the touch controls (checked every second).
 #TouchControls (Android):
 #	0 - Disabled
-#	1 - On-screen controls during the race when the screen was touched and no gamepad is connected (default)
-#	    The controls work as a joystick (configure it in the game controls menu: steering - axis 0,
-#	    brake - axis 4, gas - axis 5, like the triggers of a gamepad), a key press hides them until the next touch
+#	1 - On-screen controls (default). They appear after the first touch of the screen, when no gamepad is
+#	    connected, and hide after a key press on a keyboard until the next touch. Not used on Android TV.
+#	    The controls are a virtual joystick "NFSIISE Touch Controls", laid out like a gamepad:
+#	      axis 0 - steering, axis 4 - brake, axis 5 - gas (like the triggers of a gamepad),
+#	      buttons - see "TouchButtons", pause - Back / Escape.
+#	    Select the joystick for player 1 in the game controls menu and assign every control by touching it
+#	    (the controls are shown while the game waits for a control). The game needs "look back" and "horn" too.
+#	    Race: half wheel or tilt, gas (ACELERAR), brake (FRENO), handbrake, gear up / down, camera (VISTA),
+#	          look back, horn, pause and the wheel / tilt switch (VOLANTE / INCLINAR, only with an accelerometer).
+#	    Pause menu: up / down arrows, the wheel as left / right (volumes, yes / no) and ACEPTAR (Enter),
+#	          a tap anywhere else is Enter too. The pause is followed by Back / Escape and Enter.
+#	    Reverse with the automatic transmission: shift down while stopped, then accelerate.
 #TouchSteering (Android):
 #	wheel - Half steering wheel moved with the thumb (default)
 #	tilt  - Tilt the device like a steering wheel
+#	The VOLANTE / INCLINAR switch changes it during the game and remembers the choice (it overrides this value).
 #TouchOpacity (Android):
-#	Opacity of the on-screen controls in percent (default: 80)
+#	Opacity of the on-screen controls in percent, 10-100 (default: 80)
 #TouchScale (Android):
-#	Size of the on-screen controls in percent (default: 100)
+#	Size of the on-screen controls in percent, 50-200 (default: 100)
 #TouchButtons (Android):
-#	Joystick buttons for handbrake, gear up, gear down, camera, look back and horn (default: 0,10,9,3,1,2, like A, RB, LB, Y, B, X on a gamepad)
+#	Virtual joystick buttons (0-14) for handbrake, gear up, gear down, camera, look back and horn
+#	(default: 0,10,9,3,1,2, like A, RB, LB, Y, B, X on a gamepad on Android)
 #TiltSensitivity (Android):
-#	Tilt in degrees for full steering (default: 25)
+#	Tilt in degrees for full steering, 5-90 (default: 25)
 #TiltDeadzone (Android):
-#	Tilt in degrees ignored around the center (default: 2)
+#	Tilt in degrees ignored around the center, 0-30 (default: 2)
 #TiltInvert (Android):
+#	0 - Normal tilt steering direction (default)
 #	1 - Invert tilt steering direction
 #JoystickDebug:
-#	1 - Print joystick axes and buttons to the log once per second (same as NFS_JOY_DEBUG=1)
+#	0 - Disabled (default)
+#	1 - Print joystick axes, buttons and active axis bindings to the log once per second (same as NFS_JOY_DEBUG=1)
+#	    Android log: "/sdcard/Android/data/org.zaps166.NFSIISE/files/nfs2se.log" (previous run: "nfs2se-anterior.log")
 #CockpitView:
 #	0 - Original 3D-accelerated version camera views (default)
 #	1 - Enable the cockpit (in-car with dashboard) view, selected with the "camera view" control
@@ -127,6 +145,7 @@ TouchButtons=0,10,9,3,1,2
 TiltSensitivity=25
 TiltDeadzone=2
 TiltInvert=0
+JoystickDebug=0
 CockpitView=0
 LinearSoundInterpolation=0
 Port1=1030

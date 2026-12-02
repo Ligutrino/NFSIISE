@@ -4,3 +4,4 @@
 [submodule "src/Cpp"]
 	path = src/Cpp
 	url = https://github.com/Ligutrino/NFSIISE-CPP
+	branch = armeabi-v7a

@@ -18,6 +18,58 @@ git submodule update --init --recursive
 * To use OpenGL 1, add `gl1` argument to compilation script.
 * To use OpenGL|ES 2, add `gles2` argument to compilation script.
 
+## Android 2.0.0 (32-bit, armeabi-v7a)
+
+This fork (branch `armeabi-v7a`) builds an Android APK of the C++ translation for 32-bit ARM devices (phones, tablets, Android TV / Chromecast with Google TV). Version 2.0.0 adds:
+
+* **On-screen touch controls**: a half steering wheel (or tilt steering), gas, brake, handbrake, gear up / down, camera, look back, horn and pause. See below.
+* **Cockpit view**: in-car camera with the original dashboard, steering wheel, gauges and the mirror inside the dashboard frame (`CockpitView=1`).
+* **Gamepads**: a real gamepad always has priority over the touch controls and the accelerometer, a TV remote is no longer taken as a joystick, gamepad triggers can be used as half axes.
+* **System buttons**: Back is Escape (pause), the game freezes while the app is in the background and continues when it comes back, quitting the game closes the app.
+* **Log file** for troubleshooting: `/sdcard/Android/data/org.zaps166.NFSIISE/files/nfs2se.log` (the previous run is kept as `nfs2se-anterior.log`), also in logcat with the `NFSIISE` tag.
+* High-resolution launcher icons and an Android TV banner.
+
+### Install
+
+1. Download the APK from the release (`nfs2se-2.0.0-armeabi-v7a.apk`) and install it, e.g. `adb install -r nfs2se-2.0.0-armeabi-v7a.apk`.
+   The APK is signed with the debug key from `src/Android/app`; uninstall an APK signed with another key first.
+2. Create the `/sdcard/NFSIISE` directory and copy into it `gamedata`, `fedata`, `install.win`, `text.*` (see "Run" below) and the configuration file:
+   `adb push "Need For Speed II SE/nfs2se.conf.template" /sdcard/NFSIISE/nfs2se.conf`.
+3. Start the game (allow the storage access if Android asks for it).
+
+### Touch controls
+
+The controls appear after the first touch of the screen, only when no gamepad is connected, and only in the race and in the pause menu. A key press on a keyboard hides them until the next touch.
+
+They work as a virtual joystick named "NFSIISE Touch Controls", so the game must use a joystick:
+
+1. In the game controls menu select the joystick for player 1.
+2. Assign each control by touching it on the screen (the controls are shown while the game waits for a control). The game also asks for "look back" and "horn".
+
+During the race:
+
+* **Steering**: the half wheel at the bottom left (move the knob with the thumb), or tilt the device. The `VOLANTE` / `INCLINAR` switch at the top left changes between them (only when the device has an accelerometer) and is remembered.
+* **ACELERAR** (gas) and **FRENO** (brake) at the bottom right, the thumb can slide between them. With the automatic transmission, reverse is: shift down while stopped, then accelerate.
+* **FRENO DE MANO** (handbrake), **VISTA** (camera, also the cockpit view), **MIRAR ATRAS** (look back), **BOCINA** (horn), gear buttons at the left, pause at the right.
+
+In the pause menu: the up / down arrows move in the menu, the wheel works as left / right (music and sound volumes, the yes / no questions) and **ACEPTAR** or a tap anywhere else accepts.
+
+Options (in `nfs2se.conf`): `TouchControls`, `TouchSteering`, `TouchOpacity`, `TouchScale`, `TouchButtons`, `TiltSensitivity`, `TiltDeadzone`, `TiltInvert`. See the comments in `nfs2se.conf.template`.
+
+### Gamepads on Android
+
+* Triggers rest at -32768 on Android, configure them as half axes: `Joystick0Axes2=0,1,2,3,4,5:0,0,0,0,1,1`.
+* The D-pad is turned into buttons 11 (up), 12 (down), 13 (left), 14 (right): `Joystick0DPadButtons=14,13,12,11`.
+* Start as Escape and Select as car reset, e.g. `Joystick0EscButton=6` and `Joystick0ResetButton=4`.
+* `JoystickDebug=1` prints the joystick state to the log once per second.
+
+### Build
+
+* GitHub Actions (`.github/workflows/android.yml`) builds the APK on every push and attaches it to the run as an artifact. A `v*` tag also publishes a release with the APK and the configuration template.
+* The C++ game code is the `src/Cpp` submodule from [Ligutrino/NFSIISE-CPP](https://github.com/Ligutrino/NFSIISE-CPP) (upstream plus the cockpit view).
+* The APK version is `<wrapper version>-android.<N>`, where `N` (also the `versionCode`) is in `src/Android/android-version`.
+* Local build: see "Compile for non-x86 CPUs" → "Android" below.
+
 ## Compile for x86:
 
 * To compile the game, you must have:
@@ -151,7 +203,7 @@ sudo apt install gcc-multilib
 
 * Arch Linux package is available in AUR as `nfs2se-git`.
 * Compilation on *BSD systems probably needs changes in compilation script (not tested).
-* Cockpit view and night driving are unavailable (original 3D-accelerated version doesn't have this), see [NFSIISEN](https://github.com/zaps166/NFSIISEN) repository.
+* Night driving is unavailable (original 3D-accelerated version doesn't have it), see [NFSIISEN](https://github.com/zaps166/NFSIISEN) repository. The cockpit view is available with `CockpitView=1` (OpenGL2/GLES2).
 * OpenGL 1.x only: if the game crashes it might not restore the gamma properly. In this case run: `xgamma -gamma 1.0`.
 * There is Docker based build environment available on [GitHub](https://github.com/thomas-mc-work/nfsiise-build-env).
 * LICENSE is only for wrapper source code.
