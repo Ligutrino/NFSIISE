@@ -1,4 +1,4 @@
-name: Android APK (armeabi-v7a)
+name: Android APK (armeabi-v7a, arm64-v8a)
 
 on:
   push:
@@ -21,7 +21,7 @@ jobs:
         with:
           submodules: false
 
-      - name: Fetch C++ game code (32-bit)
+      - name: Fetch C++ game code
         run: git submodule update --init --depth 1 src/Cpp
 
       - uses: actions/setup-java@v4
@@ -48,8 +48,8 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: nfs2se-${{ env.APK_VERSION }}-armeabi-v7a
-          path: src/Android/app/build/outputs/apk/debug/app-debug.apk
+          name: nfs2se-${{ env.APK_VERSION }}
+          path: src/Android/app/build/outputs/apk/debug/*.apk
 
       - name: Attach APK and conf template to the release
         if: github.event_name == 'release'
@@ -58,6 +58,8 @@ jobs:
         run: |
           W=$(grep WRAPPER_VERSION src/Version | cut -d'"' -f2)
           mkdir -p release
-          cp src/Android/app/build/outputs/apk/debug/app-debug.apk "release/nfs2se-$W-armeabi-v7a.apk"
+          for abi in armeabi-v7a arm64-v8a universal; do
+            cp "src/Android/app/build/outputs/apk/debug/app-$abi-debug.apk" "release/nfs2se-$W-$abi.apk"
+          done
           cp "Need For Speed II SE/nfs2se.conf.template" release/nfs2se.conf.template
           gh release upload "${{ github.event.release.tag_name }}" release/* --clobber -R "$GITHUB_REPOSITORY"

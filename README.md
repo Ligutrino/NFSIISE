@@ -18,9 +18,11 @@ git submodule update --init --recursive
 * To use OpenGL 1, add `gl1` argument to compilation script.
 * To use OpenGL|ES 2, add `gles2` argument to compilation script.
 
-## Android 2.0.0 (32-bit, armeabi-v7a)
+## Android 2.0.0 (32-bit armeabi-v7a and 64-bit arm64-v8a)
 
-This fork (branch `armeabi-v7a`) builds an Android APK of the C++ translation for 32-bit ARM devices (phones, tablets, Android TV / Chromecast with Google TV). Version 2.0.0 adds:
+This fork (branch `android`) builds Android APKs of the C++ translation for 32-bit (`armeabi-v7a`) and 64-bit (`arm64-v8a`) ARM devices: phones, tablets, Android TV / Chromecast with Google TV. Version 2.0.0 adds:
+
+* **64-bit support** (`arm64-v8a`), from the `port-64bit` branch: the game memory lives in a guest arena below 2 GiB.
 
 * **On-screen touch controls**: a half steering wheel (or tilt steering), gas, brake, handbrake, gear up / down, camera, look back, horn and pause. See below.
 * **Cockpit view**: in-car camera with the original dashboard, steering wheel, gauges and the mirror inside the dashboard frame (`CockpitView=1`).
@@ -31,7 +33,8 @@ This fork (branch `armeabi-v7a`) builds an Android APK of the C++ translation fo
 
 ### Install
 
-1. Download the APK from the release (`nfs2se-2.0.0-armeabi-v7a.apk`) and install it, e.g. `adb install -r nfs2se-2.0.0-armeabi-v7a.apk`.
+1. Download an APK from the release and install it, e.g. `adb install -r nfs2se-2.0.0-universal.apk`:
+   `nfs2se-2.0.0-universal.apk` works on every device, `nfs2se-2.0.0-arm64-v8a.apk` (64-bit) and `nfs2se-2.0.0-armeabi-v7a.apk` (32-bit, e.g. Chromecast with Google TV) are smaller.
    The APK is signed with the debug key from `src/Android/app`; uninstall an APK signed with another key first.
 2. Create the `/sdcard/NFSIISE` directory and copy into it `gamedata`, `fedata`, `install.win`, `text.*` (see "Run" below) and the configuration file:
    `adb push "Need For Speed II SE/nfs2se.conf.template" /sdcard/NFSIISE/nfs2se.conf`.
@@ -67,8 +70,8 @@ Options (in `nfs2se.conf`): `TouchControls`, `TouchSteering`, `TouchOpacity`, `T
 
 ### Build
 
-* GitHub Actions (`.github/workflows/android.yml`) builds the APK on every push and attaches it to the run as an artifact. Publishing a GitHub release also attaches the APK and the configuration template to it.
-* The C++ game code is the `src/Cpp` submodule from [Ligutrino/NFSIISE-CPP](https://github.com/Ligutrino/NFSIISE-CPP) (upstream plus the cockpit view).
+* GitHub Actions (`.github/workflows/android.yml`) builds the APKs (`armeabi-v7a`, `arm64-v8a` and universal) on every push and attaches them to the run as an artifact. Publishing a GitHub release also attaches the APKs and the configuration template to it.
+* The C++ game code is the `src/Cpp` submodule from [Ligutrino/NFSIISE-CPP](https://github.com/Ligutrino/NFSIISE-CPP) (branch `android`: the code regenerated with 64-bit host support plus the cockpit view).
 * The APK version is `<wrapper version>-android.<N>`, where `N` (also the `versionCode`) is in `src/Android/android-version`.
 * Local build: see "Compile for non-x86 CPUs" → "Android" below.
 
