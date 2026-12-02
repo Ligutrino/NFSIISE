@@ -64,6 +64,82 @@ static uint32_t tapEnterTimerCallback(uint32_t interval, void *param)
 static SDL_TimerID timerID;
 uint32_t watchdogTimer(uint32_t interval, void *param);
 
+#ifdef __ANDROID__
+/*
+ * Android Back arrives as a key press and release a few milliseconds apart
+ * (with gesture navigation both come at once). During a race the game samples
+ * whether Escape is held on its own timer, so such a short press is lost.
+ * Keep Escape held for a while before releasing it.
+ */
+#define BACK_HOLD_MS 100
+static uint32_t backDownTicks;
+static uint32_t backReleaseTimerCallback(uint32_t interval, void *param)
+{
+	SDL_Event event;
+	memset(&event, 0, sizeof event);
+	event.type = SDL_KEYUP;
+	event.key.state = SDL_RELEASED;
+	event.key.keysym.sym = SDLK_ESCAPE;
+	event.key.keysym.scancode = SDL_SCANCODE_ESCAPE;
+	SDL_PushEvent(&event);
+	return 0;
+}
+
+/*
+ * Freeze the game while the app is in the background: the game thread waits
+ * in grBufferSwap() and the game clock (SDL_GetTicks_wrap) does not advance.
+ */
+static SDL_mutex *bgMutex;
+static SDL_cond *bgCond;
+static volatile BOOL inBackground;
+static uint32_t bgStartTicks, bgPausedTicks;
+volatile BOOL appExiting;
+
+static void setInBackground(BOOL background)
+{
+	if (!bgMutex)
+	{
+		bgMutex = SDL_CreateMutex();
+		bgCond = SDL_CreateCond();
+	}
+	SDL_LockMutex(bgMutex);
+	if (background && !inBackground)
+	{
+		bgStartTicks = SDL_GetTicks();
+		inBackground = true;
+		printf("App in background: game frozen\n");
+	}
+	else if (!background && inBackground)
+	{
+		uint32_t paused = SDL_GetTicks() - bgStartTicks;
+		bgPausedTicks += paused;
+		inBackground = false;
+		printf("App in foreground after %u ms\n", paused);
+		SDL_CondBroadcast(bgCond);
+	}
+	SDL_UnlockMutex(bgMutex);
+}
+
+void waitWhileInBackground(void)
+{
+	if (!bgMutex || !inBackground)
+		return;
+	SDL_LockMutex(bgMutex);
+	while (inBackground && !appExiting)
+		SDL_CondWaitTimeout(bgCond, bgMutex, 500);
+	SDL_UnlockMutex(bgMutex);
+}
+
+uint32_t gameTicks(void)
+{
+	uint32_t now = SDL_GetTicks();
+	uint32_t paused = bgPausedTicks;
+	if (inBackground)
+		paused += now - bgStartTicks;
+	return now - paused;
+}
+#endif
+
 REALIGN STDCALL uint32_t DefWindowProcA_wrap(void *hWnd, uint32_t uMsg, uint32_t wParam, uint32_t lParam)
 {
 	if (uMsg == WM_DESTROY)
@@ -115,6 +191,10 @@ REALIGN STDCALL BOOL GetMessageA_wrap(MSG *msg, void *hWnd, uint32_t wMsgFilterM
 				case SDL_APP_DIDENTERFOREGROUND:
 					msg->uMsg = WM_SETFOCUS;
 					needRecreateGl = true;
+#ifdef __ANDROID__
+					/* The game thread is waiting in grBufferSwap() and will recreate the GL context */
+					setInBackground(false);
+#endif
 					break;
 				case SDL_WINDOWEVENT:
 					switch (event.window.event)
@@ -150,6 +230,22 @@ REALIGN STDCALL BOOL GetMessageA_wrap(MSG *msg, void *hWnd, uint32_t wMsgFilterM
 #ifdef __ANDROID__
 					if (sym == SDLK_AC_BACK)
 					{
+						if (event.type == SDL_KEYDOWN)
+						{
+							if (!event.key.repeat)
+								backDownTicks = SDL_GetTicks();
+						}
+						else
+						{
+							uint32_t held = SDL_GetTicks() - backDownTicks;
+							if (held < BACK_HOLD_MS)
+							{
+								/* Release Escape later, see backReleaseTimerCallback() */
+								SDL_AddTimer(BACK_HOLD_MS - held, backReleaseTimerCallback, NULL);
+								br = false;
+								break;
+							}
+						}
 						sym = SDLK_ESCAPE;
 						scancode = SDL_SCANCODE_ESCAPE;
 					}
@@ -363,6 +459,11 @@ REALIGN STDCALL BOOL GetMessageA_wrap(MSG *msg, void *hWnd, uint32_t wMsgFilterM
 REALIGN STDCALL uint32_t DispatchMessageA_wrap(MAYBE_THIS const MSG *msg)
 {
 	wndProc(sdlWin, msg->uMsg, msg->wParam, msg->lParam);
+#ifdef __ANDROID__
+	/* Freeze only after the game has handled the focus loss (it stops its sound there) */
+	if (msg->uMsg == WM_KILLFOCUS)
+		setInBackground(true);
+#endif
 	return 0;
 }
 

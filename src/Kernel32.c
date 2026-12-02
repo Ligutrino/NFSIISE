@@ -304,10 +304,18 @@ REALIGN STDCALL void GlobalMemoryStatus_wrap(MEMORYSTATUS *memoryStatus)
 	memoryStatus->availVirtual = 0x7FFFFFFF;
 }
 
+#ifdef __ANDROID__
+void androidExit(int exitCode);
+#endif
 REALIGN STDCALL void ExitProcess_wrap(uint32_t exitCode)
 {
+#ifdef __ANDROID__
+	/* finishAndRemoveTask() and _Exit(), see androidExit() in Wrapper.c */
+	androidExit(exitCode);
+#else
 	exit_func();
 	exit(exitCode);
+#endif
 }
 
 REALIGN STDCALL uint32_t GetLastError_wrap(void)

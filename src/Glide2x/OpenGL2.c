@@ -857,6 +857,12 @@ REALIGN STDCALL void grBufferSwap(int swap_interval)
 
 	SDL_GL_SwapWindow(sdlWin);
 
+#ifdef __ANDROID__
+	/* Game thread waits here while the app is in the background */
+	void waitWhileInBackground(void);
+	waitWhileInBackground();
+#endif
+
 	if (needRecreateGl)
 	{
 		recreateContext();

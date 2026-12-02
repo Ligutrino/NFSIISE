@@ -24,7 +24,14 @@ REALIGN STDCALL void WrapperAtExit(ProcedureType proc)
 
 uint32_t watchdogTimer(uint32_t interval, void *param)
 {
+#ifdef __ANDROID__
+	/* Don't run static destructors while game threads are still alive */
+	fflush(stdout);
+	fflush(stderr);
+	_Exit(0);
+#else
 	exit(0);
+#endif
 }
 
 SDL_Window *sdlWin = NULL;
@@ -266,9 +273,18 @@ BOOL framebufferLinearFiltering = true;
 #include <android/log.h>
 #include <pthread.h>
 #include <unistd.h>
+#include <dlfcn.h>
+#include <unwind.h>
+#include <ucontext.h>
+#include <jni.h>
 
-/* Forward stdout and stderr to logcat (tag "NFSIISE"), otherwise they go nowhere on Android */
+/*
+ * stdout and stderr go to logcat (tag "NFSIISE") and to "nfs2se.log" in the
+ * app's external files dir (Android/data/org.zaps166.NFSIISE/files).
+ * The log of the previous session is kept as "nfs2se-anterior.log".
+ */
 static int g_logPipe[2];
+static int g_logFd = -1;
 static void *logcatThread(void *arg)
 {
 	char buf[1024];
@@ -278,6 +294,8 @@ static void *logcatThread(void *arg)
 	while ((r = read(g_logPipe[0], buf + len, sizeof(buf) - 1 - len)) > 0)
 	{
 		char *line = buf, *nl;
+		if (g_logFd >= 0)
+			write(g_logFd, buf + len, r);
 		len += r;
 		buf[len] = '\0';
 		while ((nl = strchr(line, '\n')))
@@ -297,9 +315,21 @@ static void *logcatThread(void *arg)
 	}
 	return NULL;
 }
+static void openLogFile()
+{
+	const char *dir = SDL_AndroidGetExternalStoragePath();
+	char path[512], oldPath[512];
+	if (!dir || !*dir)
+		return;
+	snprintf(path, sizeof path, "%s/nfs2se.log", dir);
+	snprintf(oldPath, sizeof oldPath, "%s/nfs2se-anterior.log", dir);
+	rename(path, oldPath);
+	g_logFd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+}
 static void redirectOutputToLogcat()
 {
 	pthread_t thr;
+	openLogFile();
 	setvbuf(stdout, NULL, _IOLBF, 0);
 	setvbuf(stderr, NULL, _IONBF, 0);
 	if (pipe(g_logPipe) != 0)
@@ -308,6 +338,154 @@ static void redirectOutputToLogcat()
 	dup2(g_logPipe[1], STDERR_FILENO);
 	if (pthread_create(&thr, NULL, logcatThread, NULL) == 0)
 		pthread_detach(thr);
+}
+
+/* Crash report: signal, fault address and stack as "lib.so+0x..." */
+static void crashWrite(const char *text)
+{
+	__android_log_write(ANDROID_LOG_FATAL, "NFSIISE", text);
+	if (g_logFd >= 0)
+	{
+		write(g_logFd, text, strlen(text));
+		write(g_logFd, "\n", 1);
+	}
+}
+static void crashWriteAddr(const char *what, uintptr_t addr)
+{
+	char line[256];
+	Dl_info info;
+	if (addr && dladdr((void *)addr, &info) && info.dli_fname)
+	{
+		const char *lib = strrchr(info.dli_fname, '/');
+		lib = lib ? lib + 1 : info.dli_fname;
+		if (info.dli_sname)
+			snprintf(line, sizeof line, "  %s %s+0x%lx (%s)", what, lib, (unsigned long)(addr - (uintptr_t)info.dli_fbase), info.dli_sname);
+		else
+			snprintf(line, sizeof line, "  %s %s+0x%lx", what, lib, (unsigned long)(addr - (uintptr_t)info.dli_fbase));
+	}
+	else
+	{
+		snprintf(line, sizeof line, "  %s 0x%lx", what, (unsigned long)addr);
+	}
+	crashWrite(line);
+}
+typedef struct
+{
+	uint32_t count;
+} CrashUnwindState;
+static _Unwind_Reason_Code crashUnwindCallback(struct _Unwind_Context *ctx, void *arg)
+{
+	CrashUnwindState *state = (CrashUnwindState *)arg;
+	uintptr_t pc = _Unwind_GetIP(ctx);
+	if (pc)
+		crashWriteAddr("#", pc);
+	if (++state->count >= 32)
+		return _URC_END_OF_STACK;
+	return _URC_NO_REASON;
+}
+static void signal_handler(int sig);
+static void crashHandler(int sig, siginfo_t *info, void *ucontext)
+{
+	char line[128];
+	ucontext_t *uc = (ucontext_t *)ucontext;
+	uintptr_t pc = 0, lr = 0;
+#if defined(__arm__)
+	pc = uc->uc_mcontext.arm_pc;
+	lr = uc->uc_mcontext.arm_lr;
+#elif defined(__aarch64__)
+	pc = uc->uc_mcontext.pc;
+	lr = uc->uc_mcontext.regs[30];
+#elif defined(__i386__)
+	pc = uc->uc_mcontext.gregs[REG_EIP];
+#elif defined(__x86_64__)
+	pc = uc->uc_mcontext.gregs[REG_RIP];
+#endif
+	snprintf(line, sizeof line, "CRASH: signal %d (%s), code %d, fault address %p", sig, strsignal(sig), info ? info->si_code : 0, info ? info->si_addr : NULL);
+	crashWrite(line);
+	crashWriteAddr("pc", pc);
+	crashWriteAddr("lr", lr);
+	crashWrite("Stack:");
+	CrashUnwindState state = {0};
+	_Unwind_Backtrace(crashUnwindCallback, &state);
+	if (g_logFd >= 0)
+		fsync(g_logFd);
+	signal_handler(sig);
+}
+static void installCrashHandler()
+{
+	static const int signals[] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT};
+	static uint8_t altStack[65536];
+	stack_t ss;
+	struct sigaction sa;
+	uint32_t i;
+
+	ss.ss_sp = altStack;
+	ss.ss_size = sizeof altStack;
+	ss.ss_flags = 0;
+	sigaltstack(&ss, NULL);
+
+	memset(&sa, 0, sizeof sa);
+	sa.sa_sigaction = crashHandler;
+	sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+	sigemptyset(&sa.sa_mask);
+	for (i = 0; i < sizeof signals / sizeof *signals; ++i)
+		sigaction(signals[i], &sa, NULL);
+}
+
+/*
+ * Exit requested by the game ("quit to system"): run the game's exit code,
+ * ask Java to finishAndRemoveTask() (so it doesn't stay in Recents) and end
+ * the process with _Exit(), without running static destructors while other
+ * game threads are still alive. A 3 s timer ends the process if anything hangs.
+ */
+static volatile int g_taskRemoved;
+JNIEXPORT void JNICALL Java_org_zaps166_NFSIISE_NFSIISE_nativeTaskRemoved(JNIEnv *env, jclass cls)
+{
+	g_taskRemoved = 1;
+}
+static uint32_t exitTimeoutCallback(uint32_t interval, void *param)
+{
+	fprintf(stderr, "Exit took more than 3 s, ending the process\n");
+	fflush(stdout);
+	fflush(stderr);
+	_Exit(0);
+	return 0;
+}
+static void requestFinishFromJava()
+{
+	JNIEnv *env = (JNIEnv *)SDL_AndroidGetJNIEnv();
+	jobject activity = (jobject)SDL_AndroidGetActivity();
+	if (!env || !activity)
+		return;
+	jclass cls = (*env)->GetObjectClass(env, activity);
+	jmethodID method = (*env)->GetMethodID(env, cls, "exitFromNative", "()V");
+	if (method)
+		(*env)->CallVoidMethod(env, activity, method);
+	if ((*env)->ExceptionCheck(env))
+		(*env)->ExceptionClear(env);
+	(*env)->DeleteLocalRef(env, cls);
+	(*env)->DeleteLocalRef(env, activity);
+}
+void androidExit(int exitCode)
+{
+	extern volatile BOOL appExiting;
+	uint32_t i;
+
+	appExiting = true;
+	printf("Exit requested by the game (code %d)\n", exitCode);
+	SDL_AddTimer(3000, exitTimeoutCallback, NULL);
+
+	exit_func();
+
+	requestFinishFromJava();
+	for (i = 0; i < 100 && !g_taskRemoved; ++i)
+		SDL_Delay(10);
+
+	printf("Bye\n");
+	fflush(stdout);
+	fflush(stderr);
+	SDL_Delay(20); /* Let the log thread write the last lines */
+	_Exit(exitCode);
 }
 #endif
 
@@ -465,6 +643,9 @@ void WrapperInit(void)
 	signal(SIGINT, signal_handler);
 	signal(SIGABRT, signal_handler);
 	signal(SIGTERM, signal_handler);
+#ifdef __ANDROID__
+	installCrashHandler();
+#endif
 
 	if (!f)
 		f = fopen("nfs2se.conf", "r");
@@ -738,7 +919,13 @@ int main(int argc, char *argv[])
 
 REALIGN uint32_t SDL_GetTicks_wrap(void)
 {
+#ifdef __ANDROID__
+	/* Doesn't advance while the app is in the background */
+	uint32_t gameTicks(void);
+	return gameTicks();
+#else
 	return SDL_GetTicks();
+#endif
 }
 REALIGN void SDL_Delay_wrap(uint32_t ms)
 {
