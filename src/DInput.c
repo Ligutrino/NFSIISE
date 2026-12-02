@@ -700,6 +700,31 @@ MAYBE_STATIC REALIGN STDCALL uint32_t GetDeviceState(DirectInputDevice **this, u
 
 	int32_t i;
 
+	/* Diagnostics: NFS_JOY_DEBUG=1 prints raw axes, hat and pressed buttons once per second */
+	{
+		static int32_t debug = -1;
+		static uint32_t lastPrint;
+		if (debug < 0)
+		{
+			const char *env = getenv("NFS_JOY_DEBUG");
+			debug = env && atoi(env) > 0;
+		}
+		if (debug && SDL_GetTicks() - lastPrint >= 1000)
+		{
+			const int32_t allAxes = SDL_JoystickNumAxes(joy);
+			lastPrint = SDL_GetTicks();
+			printf("[joy %d] axes:", joyIdx);
+			for (i = 0; i < allAxes; ++i)
+				printf(" %d=%d", i, SDL_JoystickGetAxis(joy, i));
+			printf(" | hat: %d | buttons:", numHats > 0 ? SDL_JoystickGetHat(joy, 0) : -1);
+			for (i = 0; i < SDL_JoystickNumButtons(joy); ++i)
+				if (SDL_JoystickGetButton(joy, i))
+					printf(" %d", i);
+			printf("\n");
+			fflush(stdout);
+		}
+	}
+
 	if (joystickEscButton[joyIdx] >= 0 && joystickEscButton[joyIdx] < numButtons)
 	{
 		simulateKey(SDLK_ESCAPE, SDL_SCANCODE_ESCAPE, SDL_JoystickGetButton(joy, joystickEscButton[joyIdx]), &SELF(this)->escPressed);
