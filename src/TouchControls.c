@@ -71,6 +71,7 @@ static int32_t g_buttons[B_COUNT] = {0, 10, 9, 3, 1, 2};
 static volatile BOOL g_touchSeen, g_hiddenByKey;
 static volatile float g_wheelSteer;
 static volatile int32_t g_pressed[C_COUNT];
+static volatile BOOL g_pauseOnly; /* Hit test: only the controls shown in the pause menu */
 
 typedef struct
 {
@@ -101,7 +102,7 @@ typedef struct
 static void computeLayout(int32_t w, int32_t h, Layout *l)
 {
 	const float u = SDL_min(w, h) / 800.0f * g_scale / 100.0f;
-	float cx, cy, r;
+	float cx, cy, r, hudBottom, barW;
 
 	l->u = u;
 
@@ -140,9 +141,20 @@ static void computeLayout(int32_t w, int32_t h, Layout *l)
 	l->rects[C_GEARDOWN].x0 = cx - r; l->rects[C_GEARDOWN].x1 = cx + r;
 	l->rects[C_GEARDOWN].y0 = cy - r; l->rects[C_GEARDOWN].y1 = cy + r;
 
+	/* Out of the game HUD (top bar, about 15% of the 4:3 picture): in the right black bar if it is wide enough, otherwise below the HUD */
+	hudBottom = h * 0.155f;
+	barW = (w - h * 4.0f / 3.0f) / 2.0f;
 	r = 32.0f * u;
-	cy = 52.0f * u;
-	cx = w / 2.0f;
+	if (barW >= 2.0f * r + 12.0f * u)
+	{
+		cx = w - barW / 2.0f;
+		cy = 52.0f * u;
+	}
+	else
+	{
+		cx = w - 36.0f * u - r;
+		cy = h * 0.245f + 12.0f * u + r; /* Below the rear view mirror */
+	}
 	l->rects[C_PAUSE].x0 = cx - r; l->rects[C_PAUSE].x1 = cx + r;
 	l->rects[C_PAUSE].y0 = cy - r; l->rects[C_PAUSE].y1 = cy + r;
 
@@ -164,8 +176,8 @@ static void computeLayout(int32_t w, int32_t h, Layout *l)
 
 	l->rects[C_STEERMODE].x0 = 24.0f * u;
 	l->rects[C_STEERMODE].x1 = 184.0f * u;
-	l->rects[C_STEERMODE].y0 = 20.0f * u;
-	l->rects[C_STEERMODE].y1 = 84.0f * u;
+	l->rects[C_STEERMODE].y0 = hudBottom + 16.0f * u;
+	l->rects[C_STEERMODE].y1 = hudBottom + 80.0f * u;
 }
 
 static BOOL inRect(const Rect *r, float x, float y, float margin)
@@ -184,11 +196,13 @@ static int32_t hitTest(const Layout *l, float x, float y, BOOL pedalsOnly)
 			continue;
 		if (i == C_STEERMODE && !g_accelAvailable)
 			continue;
+		if (g_pauseOnly && i != C_PAUSE && i != C_STEERMODE)
+			continue;
 		if (inRect(&l->rects[i], x, y, margin))
 			return i;
 	}
 
-	if (!pedalsOnly && !g_tiltSteering)
+	if (!pedalsOnly && !g_tiltSteering && !g_pauseOnly)
 	{
 		const float dx = x - l->wheelX, dy = y - l->wheelY;
 		if (dx * dx + dy * dy <= SDL_pow(l->wheelOuter + 40.0f * l->u, 2.0))
@@ -200,17 +214,31 @@ static int32_t hitTest(const Layout *l, float x, float y, BOOL pedalsOnly)
 
 /* Visibility */
 
-static BOOL overlayVisible(void)
+#define OVERLAY_RACE 1
+#define OVERLAY_PAUSE 2
+
+
+/* During the race the game polls the joystick from its timer thread, in the pause menu from the
+ * render thread. Until a poll from another thread was seen, any poll from the game counts as race. */
+static volatile BOOL g_raceThreadSeen;
+
+/* 0 - hidden, OVERLAY_RACE - all controls, OVERLAY_PAUSE - only pause and the wheel / tilt switch */
+static int32_t overlayVisible(void)
 {
 	static volatile int32_t lastState = -1;
 	const BOOL realPad = dinputRealJoystickOpen();
-	const BOOL race = dinputInRaceOrControlAssign();
-	const int32_t state = (g_touchSeen << 0) | (g_hiddenByKey << 1) | (realPad << 2) | (race << 3);
-	const BOOL visible = g_mode != 0 && g_touchSeen && !g_hiddenByKey && !realPad && race;
+	const int32_t polls = dinputGamePollState();
+	BOOL race, paused;
+	if (polls & 2)
+		g_raceThreadSeen = true;
+	race = (polls & 6) != 0 || ((polls & 1) && !g_raceThreadSeen);
+	paused = !race && (polls & 1);
+	const int32_t state = (g_touchSeen << 0) | (g_hiddenByKey << 1) | (realPad << 2) | (race << 3) | (paused << 4) | (polls << 5);
+	const int32_t visible = (g_mode != 0 && g_touchSeen && !g_hiddenByKey && !realPad) ? (race ? OVERLAY_RACE : paused ? OVERLAY_PAUSE : 0) : 0;
 	if (state != lastState && g_mode != 0)
 	{
 		lastState = state;
-		printf("Touch controls: %s (touched: %d, hidden by key: %d, gamepad: %d, race: %d)\n", visible ? "shown" : "hidden", g_touchSeen, g_hiddenByKey, realPad, race);
+		printf("Touch controls: %s (touched: %d, hidden by key: %d, gamepad: %d, race: %d, pause: %d, polls: %d)\n", visible == OVERLAY_RACE ? "shown" : visible == OVERLAY_PAUSE ? "shown for pause" : "hidden", g_touchSeen, g_hiddenByKey, realPad, race, paused, polls);
 		fflush(stdout);
 	}
 	return visible;
@@ -252,7 +280,7 @@ static float currentSteer(void)
 
 static void SDLCALL virtualJoystickUpdate(void *userdata)
 {
-	const BOOL visible = overlayVisible();
+	const BOOL visible = overlayVisible() == OVERLAY_RACE;
 	int32_t i;
 
 	(void)userdata;
@@ -480,11 +508,13 @@ BOOL touchControlsHandleFinger(const SDL_Event *event)
 		g_hiddenByKey = false;
 	}
 
-	if (!overlayVisible())
+	ctrl = overlayVisible();
+	if (!ctrl)
 	{
 		releaseAll();
 		return false;
 	}
+	g_pauseOnly = (ctrl == OVERLAY_PAUSE);
 
 	computeLayout(winWidth, winHeight, &l);
 	x = tf->x * winWidth;
@@ -1041,9 +1071,11 @@ void touchControlsRender(int32_t width, int32_t height)
 {
 	Layout l;
 	float alpha, steer, sn, cs;
-	int32_t ctrl;
+	int32_t ctrl, mode;
 
-	if (!overlayVisible() || width <= 0 || height <= 0)
+	dinputSetRenderThread();
+	mode = overlayVisible();
+	if (!mode || width <= 0 || height <= 0)
 		return;
 
 	if (!g_program && !createProgram())
@@ -1074,6 +1106,7 @@ void touchControlsRender(int32_t width, int32_t height)
 	glActiveTexture(GL_TEXTURE0);
 
 	/* Half wheel (in tilt mode it shows the tilt) */
+	if (mode == OVERLAY_RACE)
 	{
 		const float pad = 4.0f * l.u;
 		const float x0 = l.wheelX - l.wheelOuter - pad, y0 = l.wheelY - l.wheelOuter - pad;
@@ -1104,6 +1137,8 @@ void touchControlsRender(int32_t width, int32_t height)
 		const Rect *r = &l.rects[ctrl];
 		const int32_t on = (ctrl == C_STEERMODE) ? g_tiltSteering : (g_pressed[ctrl] > 0);
 		if (ctrl == C_STEERMODE && !g_accelAvailable)
+			continue;
+		if (mode == OVERLAY_PAUSE && ctrl != C_PAUSE && ctrl != C_STEERMODE)
 			continue;
 		drawRect(g_tex[T_BUTTONS + (ctrl - C_GAS) * 2 + on], r->x0, r->y0, r->x0 + ceilf(r->x1 - r->x0), r->y0 + ceilf(r->y1 - r->y0), alpha);
 	}
