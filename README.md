@@ -65,7 +65,7 @@ Options (in `nfs2se.conf`): `TouchControls`, `TouchSteering`, `TouchOpacity`, `T
 
 ### Build
 
-* GitHub Actions (`.github/workflows/android.yml`) builds the APK on every push and attaches it to the run as an artifact. A `v*` tag also publishes a release with the APK and the configuration template.
+* GitHub Actions (`.github/workflows/android.yml`) builds the APK on every push and attaches it to the run as an artifact. Publishing a GitHub release also attaches the APK and the configuration template to it.
 * The C++ game code is the `src/Cpp` submodule from [Ligutrino/NFSIISE-CPP](https://github.com/Ligutrino/NFSIISE-CPP) (upstream plus the cockpit view).
 * The APK version is `<wrapper version>-android.<N>`, where `N` (also the `versionCode`) is in `src/Android/android-version`.
 * Local build: see "Compile for non-x86 CPUs" → "Android" below.
