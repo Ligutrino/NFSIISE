@@ -331,7 +331,8 @@ BOOL dinputRealJoystickOpen(void)
 BOOL dinputInRaceOrControlAssign(void)
 {
 	const uint32_t last = g_lastGameThreadPoll;
-	return inControlAssignMode || (last != 0 && SDL_GetTicks() - last < 500);
+	/* Signed difference: the game thread may store a newer time stamp after SDL_GetTicks() was read here */
+	return inControlAssignMode || (last != 0 && (int32_t)(SDL_GetTicks() - last) < 500);
 }
 #endif
 
