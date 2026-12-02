@@ -795,6 +795,7 @@ static const struct
 	{'M', {0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11}},
 	{'N', {0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11}},
 	{'O', {0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E}},
+	{'P', {0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10}},
 	{'R', {0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11}},
 	{'S', {0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E}},
 	{'T', {0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04}},
@@ -1003,8 +1004,7 @@ static void paintPedal(Canvas *c, int32_t ctrl, BOOL on, float u)
 		case C_BRAKE:
 			paintRoundRect(c, cx, cy, hw, hh, 24.0f * u, 0.0f, on ? g_colBgOn : g_colBg);
 			paintRoundRect(c, cx, cy, hw, hh, 24.0f * u, 2.0f * u, g_colBorder);
-			paintText(c, "FRENO", cx, cy - 9.0f * u, 3.0f * u, fg);
-			paintText(c, "Y ATRAS", cx, cy + 17.0f * u, 1.8f * u, fg);
+			paintText(c, "FRENO", cx, cy, 3.0f * u, fg);
 			break;
 		case C_HANDBRAKE:
 			paintRoundRect(c, cx, cy, hw, hh, 18.0f * u, 0.0f, on ? g_colBgOn : g_colBg);
@@ -1027,7 +1027,7 @@ static void paintPedal(Canvas *c, int32_t ctrl, BOOL on, float u)
 		case C_MENUOK:
 			paintRoundRect(c, cx, cy, hw, hh, 28.0f * u, 0.0f, on ? g_colBgOn : g_colBg);
 			paintRoundRect(c, cx, cy, hw, hh, 28.0f * u, 2.0f * u, g_colBorder);
-			paintText(c, "ACELERAR", cx, cy, 2.5f * u, fg); /* Accelerating accepts the menu option, like a tap */
+			paintText(c, "ACEPTAR", cx, cy, 2.5f * u, fg); /* At the place of the gas pedal, accepts like a tap */
 			break;
 		case C_LOOKBACK:
 			paintRoundRect(c, cx, cy, hw, hh, 18.0f * u, 0.0f, on ? g_colBgOn : g_colBg);
@@ -1134,7 +1134,7 @@ void touchControlsRender(int32_t width, int32_t height)
 {
 	Layout l;
 	float alpha, steer, sn, cs;
-	int32_t ctrl, mode;
+	int32_t ctrl, mode, tex;
 
 	mode = overlayVisible();
 	if (!mode || width <= 0 || height <= 0)
@@ -1202,7 +1202,13 @@ void touchControlsRender(int32_t width, int32_t height)
 			continue;
 		if (mode == OVERLAY_PAUSE ? !shownInPause(ctrl) : ctrl == C_MENUOK)
 			continue;
-		drawRect(g_tex[T_BUTTONS + (ctrl - C_GAS) * 2 + on], r->x0, r->y0, r->x0 + ceilf(r->x1 - r->x0), r->y0 + ceilf(r->y1 - r->y0), alpha);
+		/* In the race the gear buttons show the opposite arrow (Javier's choice), in the pause menu they are Up / Down */
+		tex = ctrl;
+		if (mode == OVERLAY_RACE && ctrl == C_GEARUP)
+			tex = C_GEARDOWN;
+		else if (mode == OVERLAY_RACE && ctrl == C_GEARDOWN)
+			tex = C_GEARUP;
+		drawRect(g_tex[T_BUTTONS + (tex - C_GAS) * 2 + on], r->x0, r->y0, r->x0 + ceilf(r->x1 - r->x0), r->y0 + ceilf(r->y1 - r->y0), alpha);
 	}
 
 	glDisableVertexAttribArray(g_aPosLoc);
