@@ -1016,8 +1016,27 @@ void touchControlsRender(int32_t width, int32_t height)
 	float alpha, steer, sn, cs;
 	int32_t ctrl;
 
+	static uint32_t dbgLast, dbgCalls, dbgDrawn;
+	const uint32_t dbgNow = SDL_GetTicks();
+	++dbgCalls;
+	if (dbgNow - dbgLast >= 1000)
+	{
+		GLint fb = -1, prog = -1, vp[4] = {0}, mask[4] = {0};
+		glGetIntegerv(GL_FRAMEBUFFER_BINDING, &fb);
+		glGetIntegerv(GL_CURRENT_PROGRAM, &prog);
+		glGetIntegerv(GL_VIEWPORT, vp);
+		glGetIntegerv(GL_COLOR_WRITEMASK, mask);
+		printf("Touch controls render: calls/s %u, drawn %u, %dx%d, fb %d, program %d, viewport %d,%d %dx%d, color mask %d%d%d%d, blend %d, depth %d, cull %d, stencil %d, glError 0x%X, thread %lu\n",
+			dbgCalls, dbgDrawn, width, height, fb, prog, vp[0], vp[1], vp[2], vp[3], mask[0], mask[1], mask[2], mask[3],
+			glIsEnabled(GL_BLEND), glIsEnabled(GL_DEPTH_TEST), glIsEnabled(GL_CULL_FACE), glIsEnabled(GL_STENCIL_TEST), glGetError(), SDL_ThreadID());
+		fflush(stdout);
+		dbgLast = dbgNow;
+		dbgCalls = dbgDrawn = 0;
+	}
+
 	if (!overlayVisible() || width <= 0 || height <= 0)
 		return;
+	++dbgDrawn;
 
 	if (!g_program && !createProgram())
 	{
@@ -1085,6 +1104,16 @@ void touchControlsRender(int32_t width, int32_t height)
 	glDisableVertexAttribArray(g_aUVLoc);
 	glBindTexture(GL_TEXTURE_2D, 0);
 	glDisable(GL_BLEND);
+
+	{
+		const GLenum err = glGetError();
+		static GLenum lastErr;
+		if (err != lastErr)
+		{
+			printf("Touch controls render: glError after drawing 0x%X\n", err); fflush(stdout);
+			lastErr = err;
+		}
+	}
 }
 
 void touchControlsGlDestroy(void)
