@@ -43,6 +43,7 @@ enum
 	C_LOOKBACK,
 	C_HORN,
 	C_STEERMODE, /* Wheel / tilt switch, only with an accelerometer */
+	C_MENUOK, /* Pause menu only, Enter (gear up / down are the arrows there) */
 	C_COUNT
 };
 
@@ -148,7 +149,7 @@ static void computeLayout(int32_t w, int32_t h, Layout *l)
 	if (barW >= 2.0f * r + 12.0f * u)
 	{
 		cx = w - barW / 2.0f;
-		cy = 52.0f * u;
+		cy = hudBottom + 48.0f * u; /* Same height as the wheel / tilt switch */
 	}
 	else
 	{
@@ -178,11 +179,18 @@ static void computeLayout(int32_t w, int32_t h, Layout *l)
 	l->rects[C_STEERMODE].x1 = 184.0f * u;
 	l->rects[C_STEERMODE].y0 = hudBottom + 16.0f * u;
 	l->rects[C_STEERMODE].y1 = hudBottom + 80.0f * u;
+
+	l->rects[C_MENUOK] = l->rects[C_GAS];
 }
 
 static BOOL inRect(const Rect *r, float x, float y, float margin)
 {
 	return x >= r->x0 - margin && x < r->x1 + margin && y >= r->y0 - margin && y < r->y1 + margin;
+}
+
+static BOOL shownInPause(int32_t ctrl)
+{
+	return ctrl == C_PAUSE || ctrl == C_STEERMODE || ctrl == C_GEARUP || ctrl == C_GEARDOWN || ctrl == C_MENUOK;
 }
 
 static int32_t hitTest(const Layout *l, float x, float y, BOOL pedalsOnly)
@@ -196,7 +204,7 @@ static int32_t hitTest(const Layout *l, float x, float y, BOOL pedalsOnly)
 			continue;
 		if (i == C_STEERMODE && !g_accelAvailable)
 			continue;
-		if (g_pauseOnly && i != C_PAUSE && i != C_STEERMODE)
+		if (g_pauseOnly ? !shownInPause(i) : i == C_MENUOK)
 			continue;
 		if (inRect(&l->rects[i], x, y, margin))
 			return i;
@@ -222,8 +230,9 @@ static int32_t hitTest(const Layout *l, float x, float y, BOOL pedalsOnly)
  * the wrapper sees tells them apart. So the pause is followed here: Escape / Back during the race opens it,
  * Escape / Back or Enter (also a tap on the screen) closes it, and leaving the race resets it. */
 static volatile BOOL g_paused;
+static volatile int32_t g_pauseMenuItem; /* CONTINUE, RESTART, RACING MUSIC, SOUND EFFECTS, QUIT, QUIT TO SYSTEM */
 
-/* 0 - hidden, OVERLAY_RACE - all controls, OVERLAY_PAUSE - only pause and the wheel / tilt switch */
+/* 0 - hidden, OVERLAY_RACE - race controls, OVERLAY_PAUSE - pause, wheel / tilt switch and menu arrows / Enter */
 static int32_t overlayVisible(void)
 {
 	static volatile int32_t lastState = -1;
@@ -414,15 +423,35 @@ static void attachVirtualJoystick(void)
 
 /* Input (main thread) */
 
-static void pushBackKey(BOOL pressed)
+static void pushKey(SDL_Keycode sym, SDL_Scancode scancode, BOOL pressed)
 {
 	SDL_Event event;
 	memset(&event, 0, sizeof event);
 	event.type = pressed ? SDL_KEYDOWN : SDL_KEYUP;
 	event.key.state = pressed ? SDL_PRESSED : SDL_RELEASED;
-	event.key.keysym.sym = SDLK_AC_BACK;
-	event.key.keysym.scancode = SDL_SCANCODE_AC_BACK;
+	event.key.keysym.sym = sym;
+	event.key.keysym.scancode = scancode;
 	SDL_PushEvent(&event);
+}
+static void pushBackKey(BOOL pressed)
+{
+	pushKey(SDLK_AC_BACK, SDL_SCANCODE_AC_BACK, pressed);
+}
+
+/* Key sent by a control in the pause menu, until it is released */
+static SDL_Keycode g_menuKey[C_COUNT];
+static void pushMenuKey(int32_t ctrl, BOOL pressed)
+{
+	SDL_Keycode sym = g_menuKey[ctrl];
+	SDL_Scancode scancode;
+	if (pressed)
+		sym = g_menuKey[ctrl] = (ctrl == C_GEARUP) ? SDLK_UP : (ctrl == C_GEARDOWN) ? SDLK_DOWN : SDLK_RETURN;
+	else
+		g_menuKey[ctrl] = 0;
+	if (!sym)
+		return;
+	scancode = (sym == SDLK_UP) ? SDL_SCANCODE_UP : (sym == SDLK_DOWN) ? SDL_SCANCODE_DOWN : SDL_SCANCODE_RETURN;
+	pushKey(sym, scancode, pressed);
 }
 
 static void pressCtrl(int32_t ctrl)
@@ -433,6 +462,8 @@ static void pressCtrl(int32_t ctrl)
 			pushBackKey(true);
 		else if (ctrl == C_STEERMODE)
 			toggleSteering();
+		else if (g_pauseOnly && (ctrl == C_GEARUP || ctrl == C_GEARDOWN || ctrl == C_MENUOK))
+			pushMenuKey(ctrl, true);
 	}
 }
 static void releaseCtrl(int32_t ctrl)
@@ -443,6 +474,8 @@ static void releaseCtrl(int32_t ctrl)
 	{
 		if (ctrl == C_PAUSE)
 			pushBackKey(false);
+		else if (g_menuKey[ctrl])
+			pushMenuKey(ctrl, false);
 		else if (ctrl == C_WHEEL)
 			g_wheelSteer = 0.0f;
 	}
@@ -580,9 +613,24 @@ void touchControlsKeyDown(const SDL_Event *event)
 	{
 		const SDL_Keycode sym = event->key.keysym.sym;
 		if (sym == SDLK_AC_BACK || sym == SDLK_ESCAPE)
+		{
 			g_paused = !g_paused && (dinputGamePollState() & 1);
+			g_pauseMenuItem = 0;
+		}
+		else if (g_paused && sym == SDLK_UP)
+		{
+			g_pauseMenuItem = SDL_max(g_pauseMenuItem - 1, 0);
+		}
+		else if (g_paused && sym == SDLK_DOWN)
+		{
+			g_pauseMenuItem = SDL_min(g_pauseMenuItem + 1, 5);
+		}
 		else if (sym == SDLK_RETURN || sym == SDLK_KP_ENTER)
-			g_paused = false;
+		{
+			/* Enter on the music / sound volume stays in the menu */
+			if (g_pauseMenuItem != 2 && g_pauseMenuItem != 3)
+				g_paused = false;
+		}
 	}
 
 	/* A physical key (not Android Back, not a key simulated by the wrapper) hides the controls until the next touch */
@@ -976,6 +1024,11 @@ static void paintPedal(Canvas *c, int32_t ctrl, BOOL on, float u)
 				paintText(c, "VISTA", cx + 22.0f * u, cy, 2.5f * u, fg);
 			}
 			break;
+		case C_MENUOK:
+			paintRoundRect(c, cx, cy, hw, hh, 28.0f * u, 0.0f, on ? g_colBgOn : g_colBg);
+			paintRoundRect(c, cx, cy, hw, hh, 28.0f * u, 2.0f * u, g_colBorder);
+			paintText(c, "ACELERAR", cx, cy, 2.5f * u, fg); /* Accelerating accepts the menu option, like a tap */
+			break;
 		case C_LOOKBACK:
 			paintRoundRect(c, cx, cy, hw, hh, 18.0f * u, 0.0f, on ? g_colBgOn : g_colBg);
 			paintRoundRect(c, cx, cy, hw, hh, 18.0f * u, 2.0f * u, g_colBorder);
@@ -1147,7 +1200,7 @@ void touchControlsRender(int32_t width, int32_t height)
 		const int32_t on = (ctrl == C_STEERMODE) ? g_tiltSteering : (g_pressed[ctrl] > 0);
 		if (ctrl == C_STEERMODE && !g_accelAvailable)
 			continue;
-		if (mode == OVERLAY_PAUSE && ctrl != C_PAUSE && ctrl != C_STEERMODE)
+		if (mode == OVERLAY_PAUSE ? !shownInPause(ctrl) : ctrl == C_MENUOK)
 			continue;
 		drawRect(g_tex[T_BUTTONS + (ctrl - C_GAS) * 2 + on], r->x0, r->y0, r->x0 + ceilf(r->x1 - r->x0), r->y0 + ceilf(r->y1 - r->y0), alpha);
 	}
