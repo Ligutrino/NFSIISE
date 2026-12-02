@@ -210,7 +210,7 @@ static int32_t hitTest(const Layout *l, float x, float y, BOOL pedalsOnly)
 			return i;
 	}
 
-	if (!pedalsOnly && !g_tiltSteering && !g_pauseOnly)
+	if (!pedalsOnly && (!g_tiltSteering || g_pauseOnly))
 	{
 		const float dx = x - l->wheelX, dy = y - l->wheelY;
 		if (dx * dx + dy * dy <= SDL_pow(l->wheelOuter + 40.0f * l->u, 2.0))
@@ -433,6 +433,7 @@ static void pushKey(SDL_Keycode sym, SDL_Scancode scancode, BOOL pressed)
 	event.key.keysym.scancode = scancode;
 	SDL_PushEvent(&event);
 }
+static void setWheelKey(SDL_Keycode sym);
 static void pushBackKey(BOOL pressed)
 {
 	pushKey(SDLK_AC_BACK, SDL_SCANCODE_AC_BACK, pressed);
@@ -477,7 +478,10 @@ static void releaseCtrl(int32_t ctrl)
 		else if (g_menuKey[ctrl])
 			pushMenuKey(ctrl, false);
 		else if (ctrl == C_WHEEL)
+		{
 			g_wheelSteer = 0.0f;
+			setWheelKey(0);
+		}
 	}
 }
 
@@ -505,11 +509,52 @@ static Finger *findFinger(SDL_FingerID id)
 	return NULL;
 }
 
+/* In the pause menu the wheel sends Left / Right (volumes, yes / no), repeated while it is held turned */
+static SDL_Keycode g_wheelKey;
+static SDL_TimerID g_wheelKeyTimer;
+static Uint32 SDLCALL wheelKeyRepeat(Uint32 interval, void *param)
+{
+	const SDL_Keycode sym = g_wheelKey;
+	(void)param;
+	if (sym)
+	{
+		SDL_Event event;
+		memset(&event, 0, sizeof event);
+		event.type = SDL_KEYDOWN;
+		event.key.state = SDL_PRESSED;
+		event.key.repeat = 1;
+		event.key.keysym.sym = sym;
+		event.key.keysym.scancode = (sym == SDLK_LEFT) ? SDL_SCANCODE_LEFT : SDL_SCANCODE_RIGHT;
+		SDL_PushEvent(&event);
+	}
+	return 120;
+}
+static void setWheelKey(SDL_Keycode sym)
+{
+	if (sym == g_wheelKey)
+		return;
+	if (g_wheelKeyTimer)
+	{
+		SDL_RemoveTimer(g_wheelKeyTimer);
+		g_wheelKeyTimer = 0;
+	}
+	if (g_wheelKey)
+		pushKey(g_wheelKey, (g_wheelKey == SDLK_LEFT) ? SDL_SCANCODE_LEFT : SDL_SCANCODE_RIGHT, false);
+	g_wheelKey = sym;
+	if (sym)
+	{
+		pushKey(sym, (sym == SDLK_LEFT) ? SDL_SCANCODE_LEFT : SDL_SCANCODE_RIGHT, true);
+		g_wheelKeyTimer = SDL_AddTimer(400, wheelKeyRepeat, NULL);
+	}
+}
+
 static void updateWheel(const Layout *l, float x, float y)
 {
 	float a = atan2f(x - l->wheelX, l->wheelY - y) * 180.0f / (float)M_PI;
 	a /= WHEEL_MAX_DEG;
 	g_wheelSteer = SDL_clamp(a, -1.0f, 1.0f);
+	if (g_pauseOnly)
+		setWheelKey(g_wheelSteer < -0.35f ? SDLK_LEFT : g_wheelSteer > 0.35f ? SDLK_RIGHT : 0);
 }
 
 BOOL touchControlsHandleFinger(const SDL_Event *event)
@@ -627,8 +672,9 @@ void touchControlsKeyDown(const SDL_Event *event)
 		}
 		else if (sym == SDLK_RETURN || sym == SDLK_KP_ENTER)
 		{
-			/* Enter on the music / sound volume stays in the menu */
-			if (g_pauseMenuItem != 2 && g_pauseMenuItem != 3)
+			/* Only CONTINUE and RESTART go back to the race. The volumes stay in the menu,
+			 * QUIT and QUIT TO SYSTEM open a yes / no question (leaving the race resets the pause). */
+			if (g_pauseMenuItem <= 1)
 				g_paused = false;
 		}
 	}
@@ -1168,16 +1214,15 @@ void touchControlsRender(int32_t width, int32_t height)
 	glActiveTexture(GL_TEXTURE0);
 
 	/* Half wheel (in tilt mode it shows the tilt) */
-	if (mode == OVERLAY_RACE)
 	{
 		const float pad = 4.0f * l.u;
 		const float x0 = l.wheelX - l.wheelOuter - pad, y0 = l.wheelY - l.wheelOuter - pad;
-		const float a = g_tiltSteering ? alpha * 0.6f : alpha;
+		const float a = (g_tiltSteering && mode == OVERLAY_RACE) ? alpha * 0.6f : alpha;
 		float kx, ky, hw, xy[8];
 
 		drawRect(g_tex[T_RING], x0, y0, x0 + 2.0f * (l.wheelOuter + pad), l.wheelY + 18.0f * l.u, a);
 
-		steer = currentSteer();
+		steer = (mode == OVERLAY_RACE) ? currentSteer() : g_wheelSteer;
 		sn = sinf(steer * WHEEL_MAX_DEG * (float)M_PI / 180.0f);
 		cs = cosf(steer * WHEEL_MAX_DEG * (float)M_PI / 180.0f);
 		kx = l.wheelX + sn * l.wheelKnobOrbit;
