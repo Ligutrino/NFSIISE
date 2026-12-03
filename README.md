@@ -20,7 +20,7 @@ git submodule update --init --recursive
 
 ## Android 2.0.0 (32-bit armeabi-v7a and 64-bit arm64-v8a)
 
-This fork (branch `android`) builds Android APKs of the C++ translation for 32-bit (`armeabi-v7a`) and 64-bit (`arm64-v8a`) ARM devices: phones, tablets, Android TV / Chromecast with Google TV. Version 2.0.0 adds:
+This fork (branch `main`) builds Android APKs of the C++ translation for 32-bit (`armeabi-v7a`) and 64-bit (`arm64-v8a`) ARM devices: phones, tablets, Android TV / Chromecast with Google TV. Version 2.0.0 adds:
 
 * **64-bit support** (`arm64-v8a`), from the `port-64bit` branch: the game memory lives in a guest arena below 2 GiB.
 

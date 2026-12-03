@@ -1,6 +1,6 @@
 # Changelog 2.0.0
 
-Changes in Ligutrino/NFSIISE 2.0.0 (branch `android`) compared with zaps166/NFSIISE `master` (wrapper 1.4.0).
+Changes in Ligutrino/NFSIISE 2.0.0 (branch `main`) compared with zaps166/NFSIISE `master` (wrapper 1.4.0).
 
 ## All platforms
 

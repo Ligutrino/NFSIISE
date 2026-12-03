@@ -6,7 +6,7 @@ Native 64-bit Linux build (x86-64) of the C++ translation, OpenGL 2. No 32-bit l
 
 ## Changes since [zaps166/NFSIISE](https://github.com/zaps166/NFSIISE) `master` (wrapper 1.4.0)
 
-Full list (also Android): [CHANGELOG.md](https://github.com/Ligutrino/NFSIISE/blob/android/CHANGELOG.md).
+Full list (also Android): [CHANGELOG.md](https://github.com/Ligutrino/NFSIISE/blob/main/CHANGELOG.md).
 
 ### All platforms
 
