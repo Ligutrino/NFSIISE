@@ -101,6 +101,7 @@ typedef struct
 {
 	float u;
 	float wheelX, wheelY, wheelOuter, wheelInner, wheelKnobOrbit, wheelKnob;
+	float leverX0, leverY0, leverX1, leverY1;
 	Rect rects[C_COUNT]; /* Wheel: bounding box of the drawn ring */
 } Layout;
 
@@ -137,14 +138,16 @@ static void computeLayout(int32_t w, int32_t h, Layout *l)
 	l->rects[C_HANDBRAKE].y0 = h - 372.0f * u;
 	l->rects[C_HANDBRAKE].y1 = h - 300.0f * u;
 
-	r = 36.0f * u;
-	cx = 80.0f * u;
-	cy = h - 394.0f * u;
-	l->rects[C_GEARUP].x0 = cx - r; l->rects[C_GEARUP].x1 = cx + r;
-	l->rects[C_GEARUP].y0 = cy - r; l->rects[C_GEARUP].y1 = cy + r;
-	cy = h - 286.0f * u;
-	l->rects[C_GEARDOWN].x0 = cx - r; l->rects[C_GEARDOWN].x1 = cx + r;
-	l->rects[C_GEARDOWN].y0 = cy - r; l->rects[C_GEARDOWN].y1 = cy + r;
+	/* Sequential gear lever: upper half shifts up, lower half shifts down */
+	l->leverX0 = 34.0f * u;
+	l->leverX1 = 126.0f * u;
+	l->leverY0 = h - 440.0f * u;
+	l->leverY1 = h - 240.0f * u;
+	l->rects[C_GEARUP].x0 = l->rects[C_GEARDOWN].x0 = l->leverX0;
+	l->rects[C_GEARUP].x1 = l->rects[C_GEARDOWN].x1 = l->leverX1;
+	l->rects[C_GEARUP].y0 = l->leverY0;
+	l->rects[C_GEARUP].y1 = l->rects[C_GEARDOWN].y0 = (l->leverY0 + l->leverY1) / 2.0f;
+	l->rects[C_GEARDOWN].y1 = l->leverY1;
 
 	/* Out of the game HUD (top bar, about 15% of the 4:3 picture): in the right black bar if it is wide enough, otherwise below the HUD */
 	hudBottom = h * 0.155f;
@@ -918,6 +921,16 @@ static const struct
 	{'X', {0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11}},
 	{'Y', {0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04}},
 	{'Z', {0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F}},
+	{'1', {0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E}},
+	{'2', {0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F}},
+	{'3', {0x1F, 0x02, 0x04, 0x02, 0x01, 0x11, 0x0E}},
+	{'4', {0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02}},
+	{'5', {0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E}},
+	{'6', {0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E}},
+	{'7', {0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08}},
+	{'8', {0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E}},
+	{'+', {0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00}},
+	{'-', {0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00}},
 };
 
 /* Text centered at (cx, cy), "cell" is the size of one font pixel */
@@ -1028,9 +1041,16 @@ enum
 	T_WHITE,
 	T_RING,
 	T_KNOB,
-	T_BUTTONS, /* Normal and pressed texture per control, from C_GAS */
+	T_LEVER, /* Gear lever slot */
+	T_LEVER_KNOB,
+	T_GEARS, /* Gear labels: R, N, 1 .. 8 */
+	T_BUTTONS = T_GEARS + 10, /* Normal and pressed texture per control, from C_GAS */
 	T_COUNT = T_BUTTONS + (C_COUNT - C_GAS) * 2
 };
+
+#define LEVER_KNOB_R(u) (34.0f * (u))
+
+extern int32_t *nfsHudGear; /* Game (NFS2SE.cpp): 0 reverse, 1 neutral, 2 first, ... */
 
 static GLuint g_program, g_vShader, g_fShader;
 static GLint g_aPosLoc, g_aUVLoc, g_uColorLoc;
@@ -1281,6 +1301,31 @@ static void createTextures(const Layout *l)
 		uploadCanvas(g_tex[T_KNOB], &c);
 	}
 
+	/* Gear lever: slot with + and -, knob, gear labels */
+	{
+		const float w = l->leverX1 - l->leverX0, h = l->leverY1 - l->leverY0;
+		const char *const gears[10] = {"R", "N", "1", "2", "3", "4", "5", "6", "7", "8"};
+		int32_t g;
+		c = newCanvas(w, h);
+		paintRoundRect(&c, w / 2.0f, h / 2.0f, w / 2.0f - 2.0f * u, h / 2.0f - 2.0f * u, w / 2.0f - 2.0f * u, 0.0f, g_colBg);
+		paintRoundRect(&c, w / 2.0f, h / 2.0f, w / 2.0f - 2.0f * u, h / 2.0f - 2.0f * u, w / 2.0f - 2.0f * u, 2.0f * u, g_colBorder);
+		paintRoundRect(&c, w / 2.0f, h / 2.0f, 4.0f * u, h / 2.0f - 46.0f * u, 4.0f * u, 0.0f, g_colBorder); /* Gate */
+		paintText(&c, "+", w / 2.0f, 24.0f * u, 3.0f * u, g_colText);
+		paintText(&c, "-", w / 2.0f, h - 24.0f * u, 3.0f * u, g_colText);
+		uploadCanvas(g_tex[T_LEVER], &c);
+
+		c = newCanvas(2.0f * LEVER_KNOB_R(u) + 4.0f, 2.0f * LEVER_KNOB_R(u) + 4.0f);
+		paintCircle(&c, c.w / 2.0f, c.h / 2.0f, LEVER_KNOB_R(u), 0.0f, g_colKnob);
+		uploadCanvas(g_tex[T_LEVER_KNOB], &c);
+
+		for (g = 0; g < 10; ++g)
+		{
+			c = newCanvas(2.0f * LEVER_KNOB_R(u), 2.0f * LEVER_KNOB_R(u));
+			paintText(&c, gears[g], c.w / 2.0f, c.h / 2.0f, 4.0f * u, g_colTextOn);
+			uploadCanvas(g_tex[T_GEARS + g], &c);
+		}
+	}
+
 	for (ctrl = C_GAS; ctrl < C_COUNT; ++ctrl)
 	{
 		const Rect *r = &l->rects[ctrl];
@@ -1394,13 +1439,27 @@ void touchControlsRender(int32_t width, int32_t height)
 			continue;
 		if (!ctrlShown(ctrl, mode == OVERLAY_PAUSE))
 			continue;
-		/* In the race the gear buttons show the opposite arrow (Javier's choice), in the pause menu they are Up / Down */
+		if (ctrl == C_GEARUP || ctrl == C_GEARDOWN)
+			continue; /* Drawn as the gear lever below */
 		tex = ctrl;
-		if (mode == OVERLAY_RACE && ctrl == C_GEARUP)
-			tex = C_GEARDOWN;
-		else if (mode == OVERLAY_RACE && ctrl == C_GEARDOWN)
-			tex = C_GEARUP;
 		drawRect(g_tex[T_BUTTONS + (tex - C_GAS) * 2 + on], r->x0, r->y0, r->x0 + ceilf(r->x1 - r->x0), r->y0 + ceilf(r->y1 - r->y0), alpha);
+	}
+
+	/* Sequential gear lever with the current gear on the knob, pushed up / down while pressed */
+	if (mode == OVERLAY_RACE)
+	{
+		const float kr = LEVER_KNOB_R(l.u);
+		const float kx = (l.leverX0 + l.leverX1) / 2.0f;
+		float ky = (l.leverY0 + l.leverY1) / 2.0f;
+		int32_t gear = nfsHudGear ? nfsHudGear[0] : 1;
+		if (g_pressed[C_GEARUP] > 0)
+			ky -= 40.0f * l.u;
+		else if (g_pressed[C_GEARDOWN] > 0)
+			ky += 40.0f * l.u;
+		drawRect(g_tex[T_LEVER], l.leverX0, l.leverY0, l.leverX0 + ceilf(l.leverX1 - l.leverX0), l.leverY0 + ceilf(l.leverY1 - l.leverY0), alpha);
+		drawRect(g_tex[T_LEVER_KNOB], kx - kr - 2.0f, ky - kr - 2.0f, kx + kr + 2.0f, ky + kr + 2.0f, alpha);
+		if (gear >= 0 && gear < 10)
+			drawRect(g_tex[T_GEARS + gear], kx - kr, ky - kr, kx + kr, ky + kr, 1.0f);
 	}
 
 	glDisableVertexAttribArray(g_aPosLoc);
