@@ -52,7 +52,8 @@ jobs:
           path: src/Android/app/build/outputs/apk/debug/*.apk
 
       - name: Attach APK and conf template to the release
-        if: github.event_name == 'release'
+        # Not for Linux releases (tag with "linux", e.g. v2.0.0-linux-x86_64)
+        if: github.event_name == 'release' && !contains(github.event.release.tag_name, 'linux')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
