@@ -7,7 +7,7 @@
  * joystick when no real gamepad is connected. Its layout mimics a gamepad on
  * Android, so the in-game joystick configuration of a real gamepad also works:
  *   axis 0 - steering (half wheel or tilt), axis 4 - brake (L trigger), axis 5 - gas (R trigger)
- *   buttons - handbrake, gear up, gear down, camera, look back, horn (configurable, see TouchButtons)
+ *   buttons - handbrake, gear up, gear down, camera, look back, horn (configurable, see TouchButtons), reset (F11)
  * Pause sends the Android Back key (Escape).
  *
  * The controls are visible when the screen was touched, no real gamepad is open,
@@ -46,6 +46,7 @@ enum
 	C_HORN,
 	C_STEERMODE, /* Wheel / tilt switch, only with an accelerometer */
 	C_MENUOK, /* Pause menu only, Enter (gear up / down are the arrows there) */
+	C_RESET, /* Puts the car back on the road (F11, player 1 reset key) */
 	C_COUNT
 };
 
@@ -183,6 +184,12 @@ static void computeLayout(int32_t w, int32_t h, Layout *l)
 	l->rects[C_STEERMODE].y1 = hudBottom + 80.0f * u;
 
 	l->rects[C_MENUOK] = l->rects[C_GAS];
+
+	/* Above the gear buttons */
+	l->rects[C_RESET].x0 = 24.0f * u;
+	l->rects[C_RESET].x1 = 136.0f * u;
+	l->rects[C_RESET].y0 = h - 520.0f * u;
+	l->rects[C_RESET].y1 = h - 456.0f * u;
 }
 
 static BOOL inRect(const Rect *r, float x, float y, float margin)
@@ -463,6 +470,8 @@ static void pressCtrl(int32_t ctrl)
 	{
 		if (ctrl == C_PAUSE)
 			pushBackKey(true);
+		else if (ctrl == C_RESET)
+			pushKey(SDLK_F11, SDL_SCANCODE_F11, true);
 		else if (ctrl == C_STEERMODE)
 			toggleSteering();
 		else if (g_pauseOnly && (ctrl == C_GEARUP || ctrl == C_GEARDOWN || ctrl == C_MENUOK))
@@ -477,6 +486,8 @@ static void releaseCtrl(int32_t ctrl)
 	{
 		if (ctrl == C_PAUSE)
 			pushBackKey(false);
+		else if (ctrl == C_RESET)
+			pushKey(SDLK_F11, SDL_SCANCODE_F11, false);
 		else if (g_menuKey[ctrl])
 			pushMenuKey(ctrl, false);
 		else if (ctrl == C_WHEEL)
@@ -907,7 +918,7 @@ static void paintText(Canvas *c, const char *text, float cx, float cy, float cel
 /* Labels in the language of the game (first line of "install.win") */
 enum
 {
-	L_GAS, L_BRAKE, L_HANDBRAKE1, L_HANDBRAKE2, L_VIEW, L_LOOKBACK1, L_LOOKBACK2, L_HORN, L_WHEEL, L_TILT, L_ACCEPT,
+	L_GAS, L_BRAKE, L_HANDBRAKE1, L_HANDBRAKE2, L_VIEW, L_LOOKBACK1, L_LOOKBACK2, L_HORN, L_WHEEL, L_TILT, L_ACCEPT, L_RESET,
 	L_COUNT
 };
 static const struct
@@ -915,12 +926,12 @@ static const struct
 	const char *language;
 	const char *text[L_COUNT];
 } g_labels[] = {
-	{"english", {"GAS", "BRAKE", "HAND", "BRAKE", "VIEW", "LOOK", "BACK", "HORN", "WHEEL", "TILT", "ACCEPT"}},
-	{"spanish", {"ACELERAR", "FRENO", "FRENO", "DE MANO", "VISTA", "MIRAR", "ATRAS", "BOCINA", "VOLANTE", "INCLINAR", "ACEPTAR"}},
-	{"french",  {"ACCELERER", "FREIN", "FREIN", "A MAIN", "VUE", "REGARD", "ARRIERE", "KLAXON", "VOLANT", "INCLINER", "VALIDER"}},
-	{"german",  {"GAS", "BREMSE", "HAND", "BREMSE", "KAMERA", "BLICK", "ZURUECK", "HUPE", "LENKRAD", "NEIGEN", "OK"}},
-	{"italian", {"ACCELERA", "FRENO", "FRENO", "A MANO", "VISTA", "GUARDA", "DIETRO", "CLACSON", "VOLANTE", "INCLINA", "CONFERMA"}},
-	{"swedish", {"GAS", "BROMS", "HAND", "BROMS", "VY", "TITTA", "BAKAT", "TUTA", "RATT", "LUTA", "OK"}},
+	{"english", {"GAS", "BRAKE", "HAND", "BRAKE", "VIEW", "LOOK", "BACK", "HORN", "WHEEL", "TILT", "ACCEPT", "RESET"}},
+	{"spanish", {"ACELERAR", "FRENO", "FRENO", "DE MANO", "VISTA", "MIRAR", "ATRAS", "BOCINA", "VOLANTE", "INCLINAR", "ACEPTAR", "RESET"}},
+	{"french",  {"ACCELERER", "FREIN", "FREIN", "A MAIN", "VUE", "REGARD", "ARRIERE", "KLAXON", "VOLANT", "INCLINER", "VALIDER", "RESET"}},
+	{"german",  {"GAS", "BREMSE", "HAND", "BREMSE", "KAMERA", "BLICK", "ZURUECK", "HUPE", "LENKRAD", "NEIGEN", "OK", "RESET"}},
+	{"italian", {"ACCELERA", "FRENO", "FRENO", "A MANO", "VISTA", "GUARDA", "DIETRO", "CLACSON", "VOLANTE", "INCLINA", "CONFERMA", "RESET"}},
+	{"swedish", {"GAS", "BROMS", "HAND", "BROMS", "VY", "TITTA", "BAKAT", "TUTA", "RATT", "LUTA", "OK", "RESET"}},
 };
 static int32_t g_language = -1;
 
@@ -1132,17 +1143,12 @@ static void paintPedal(Canvas *c, int32_t ctrl, BOOL on, float u)
 		case C_CAMERA:
 			paintRoundRect(c, cx, cy, hw, hh, 18.0f * u, 0.0f, on ? g_colBgOn : g_colBg);
 			paintRoundRect(c, cx, cy, hw, hh, 18.0f * u, 2.0f * u, g_colBorder);
-			{
-				/* Camera icon and label */
-				const float s = 1.1f * u, ix = cx - 52.0f * u;
-				paintRoundRect(c, ix, cy + 2.0f * s, 13.0f * s, 9.0f * s, 2.0f * s, 2.5f * s, fg);
-				paintRoundRect(c, ix, cy - 8.5f * s, 5.0f * s, 2.5f * s, 1.0f * s, 0.0f, fg);
-				paintCircle(c, ix, cy + 2.0f * s, 4.5f * s, 2.5f * s, fg);
-				{
-					const float x0 = ix + 18.0f * u, x1 = cx + hw - 10.0f * u;
-					paintTextFit(c, label(L_VIEW), (x0 + x1) / 2.0f, cy, 2.5f * u, x1 - x0, fg);
-				}
-			}
+			paintTextFit(c, label(L_VIEW), cx, cy, 2.5f * u, 2.0f * hw - 16.0f * u, fg);
+			break;
+		case C_RESET:
+			paintRoundRect(c, cx, cy, hw, hh, 18.0f * u, 0.0f, on ? g_colBgOn : g_colBg);
+			paintRoundRect(c, cx, cy, hw, hh, 18.0f * u, 2.0f * u, g_colBorder);
+			paintTextFit(c, label(L_RESET), cx, cy, 2.5f * u, 2.0f * hw - 16.0f * u, fg);
 			break;
 		case C_MENUOK:
 			paintRoundRect(c, cx, cy, hw, hh, 28.0f * u, 0.0f, on ? g_colBgOn : g_colBg);
@@ -1287,11 +1293,12 @@ void touchControlsRender(int32_t width, int32_t height)
 	glEnableVertexAttribArray(g_aUVLoc);
 	glActiveTexture(GL_TEXTURE0);
 
-	/* Half wheel (in tilt mode it shows the tilt) */
+	/* Half wheel, not in the race with tilt steering (the pause menu uses it as Left / Right) */
+	if (!(g_tiltSteering && mode == OVERLAY_RACE))
 	{
 		const float pad = 4.0f * l.u;
 		const float x0 = l.wheelX - l.wheelOuter - pad, y0 = l.wheelY - l.wheelOuter - pad;
-		const float a = (g_tiltSteering && mode == OVERLAY_RACE) ? alpha * 0.6f : alpha;
+		const float a = alpha;
 		float kx, ky, hw, xy[8];
 
 		drawRect(g_tex[T_RING], x0, y0, x0 + 2.0f * (l.wheelOuter + pad), l.wheelY + 18.0f * l.u, a);
