@@ -17,14 +17,14 @@ jobs:
   apk:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           submodules: false
 
       - name: Fetch C++ game code
         run: git submodule update --init --depth 1 src/Cpp
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 17
@@ -46,7 +46,7 @@ jobs:
           W=$(grep WRAPPER_VERSION src/Version | cut -d'"' -f2)
           echo "APK_VERSION=$W-android.$N" >> "$GITHUB_ENV"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: nfs2se-${{ env.APK_VERSION }}
           path: src/Android/app/build/outputs/apk/debug/*.apk
