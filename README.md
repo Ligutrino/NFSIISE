@@ -18,9 +18,44 @@ git submodule update --init --recursive
 * To use OpenGL 1, add `gl1` argument to compilation script.
 * To use OpenGL|ES 2, add `gles2` argument to compilation script.
 
-## Android 2.0.0 (32-bit armeabi-v7a and 64-bit arm64-v8a)
+## Ligutrino/NFSIISE 2.0.0
 
-This fork (branch `main`) builds Android APKs of the C++ translation for 32-bit (`armeabi-v7a`) and 64-bit (`arm64-v8a`) ARM devices: phones, tablets, Android TV / Chromecast with Google TV. Version 2.0.0 adds:
+This fork (branch `main`) adds to [zaps166/NFSIISE](https://github.com/zaps166/NFSIISE) a native **64-bit** build (x86-64 and arm64), a **cockpit view** with the original dashboards, and an **Android** port with on-screen touch controls. All changes: [CHANGELOG.md](CHANGELOG.md).
+
+Downloads ([release v2.0.0](https://github.com/Ligutrino/NFSIISE/releases/tag/v2.0.0)):
+
+| File | For |
+|---|---|
+| `nfs2se-2.0.0-linux-x86_64.tar.gz` | Linux x86-64 PCs (glibc 2.35+: Ubuntu 22.04+, Linux Mint 21+, Debian 12+) |
+| `nfs2se-2.0.0-universal.apk` | every Android device (both CPUs inside) |
+| `nfs2se-2.0.0-arm64-v8a.apk` | 64-bit Android devices, smaller |
+| `nfs2se-2.0.0-armeabi-v7a.apk` | 32-bit Android devices (e.g. Chromecast with Google TV), smaller |
+| `nfs2se.conf.template` | configuration template, every option documented |
+
+The game data (`fedata` and `gamedata` from the Need For Speed II **SE** CD-ROM) is not included, see "Run" below.
+
+### Cockpit view
+
+Add `CockpitView=1` to `nfs2se.conf` and select the in-car view with the "camera view" control: the original dashboard of each car (`gamedata/dashhud/pc/dshNN.qfs`), the steering wheel, the tachometer and speedometer needles and the rear-view mirror inside the dashboard frame. OpenGL 2 / GLES 2 and the C++ build only, not for bonus cars and split screen.
+
+## Linux x86-64 (native 64-bit)
+
+```sh
+sudo apt install libsdl2-2.0-0 libgl1
+tar xzf nfs2se-2.0.0-linux-x86_64.tar.gz
+cd nfs2se-2.0.0-linux-x86_64
+# copy "fedata" and "gamedata" from the CD-ROM here, then:
+./convert_to_lowercase fedata gamedata
+./nfs2se
+```
+
+* The settings are in `~/.nfs2se/nfs2se.conf` (copied from `nfs2se.conf.template` at the first run). A file from an older version does not have the new options; add them by hand, e.g. `echo "CockpitView=1" >> ~/.nfs2se/nfs2se.conf`.
+* Gamepad with Xbox layout (Start as Escape, Back as car reset, triggers as half axes): `JoystickApplyDeadzone=1`, `JoystickDisableAxesInMenu=1`, `Joystick0Axes2=0,1,2,3,4,5:0,0,1,0,0,1`, `Joystick0EscButton=7`, `Joystick0ResetButton=6`.
+* Build: `./compile_nfs cpp64` (needs `clang`, `lld`, `libsdl2-dev`, `libgl-dev`; no 32-bit libraries). GitHub Actions (`.github/workflows/linux.yml`) builds the tarball on every push and attaches it to a published release.
+
+## Android (32-bit armeabi-v7a and 64-bit arm64-v8a)
+
+This fork builds Android APKs of the C++ translation for 32-bit (`armeabi-v7a`) and 64-bit (`arm64-v8a`) ARM devices: phones, tablets, Android TV / Chromecast with Google TV. Version 2.0.0 adds:
 
 * **64-bit support** (`arm64-v8a`), from the `port-64bit` branch: the game memory lives in a guest arena below 2 GiB.
 
@@ -33,7 +68,7 @@ This fork (branch `main`) builds Android APKs of the C++ translation for 32-bit 
 
 ### Install
 
-1. Download an APK from the release and install it, e.g. `adb install -r nfs2se-2.0.0-universal.apk`:
+1. Download an APK from the [release](https://github.com/Ligutrino/NFSIISE/releases/latest) and install it, e.g. `adb install -r nfs2se-2.0.0-universal.apk`:
    `nfs2se-2.0.0-universal.apk` works on every device, `nfs2se-2.0.0-arm64-v8a.apk` (64-bit) and `nfs2se-2.0.0-armeabi-v7a.apk` (32-bit, e.g. Chromecast with Google TV) are smaller.
    The APK is signed with the debug key from `src/Android/app`; uninstall an APK signed with another key first.
 2. Create the `/sdcard/NFSIISE` directory and copy into it `gamedata`, `fedata`, `install.win`, `text.*` (see "Run" below) and the configuration file:
@@ -44,7 +79,7 @@ This fork (branch `main`) builds Android APKs of the C++ translation for 32-bit 
 
 The controls appear after the first touch of the screen, only when no gamepad is connected, and only in the race and in the pause menu. A key press on a keyboard hides them until the next touch.
 
-The labels follow the game language from `install.win` (English, French, German, Italian, Spanish, Swedish); the Spanish names are used below.
+The labels follow the game language from `install.win` (English, French, German, Italian, Spanish, Swedish); the English names are used below.
 
 They work as a virtual joystick named "NFSIISE Touch Controls", so the game must use a joystick:
 
@@ -53,13 +88,13 @@ They work as a virtual joystick named "NFSIISE Touch Controls", so the game must
 
 During the race:
 
-* **Steering**: the half wheel at the bottom left (move the knob with the thumb; hidden with tilt steering), or tilt the device. The `VOLANTE` / `INCLINAR` switch at the top left changes between them (only when the device has an accelerometer) and is remembered.
-* **ACELERAR** (gas) and **FRENO** (brake) at the bottom right, the thumb can slide between them. With the automatic transmission, reverse is: shift down to R while stopped, then accelerate.
-* **FRENO DE MANO** (handbrake), **VISTA** (camera, also the cockpit view), **MIRAR ATRAS** (look back), **BOCINA** (horn), pause at the right.
+* **Steering**: the half wheel at the bottom left (move the knob with the thumb; hidden with tilt steering), or tilt the device. The `WHEEL` / `TILT` switch at the top left changes between them (only when the device has an accelerometer) and is remembered.
+* **GAS** and **BRAKE** at the bottom right, the thumb can slide between them. With the automatic transmission, reverse is: shift down to R while stopped, then accelerate.
+* **HAND BRAKE**, **VIEW** (camera, also the cockpit view), **LOOK BACK**, **HORN**, pause at the right.
 * **Sequential gear lever** at the left: tap + / - or slide up / down. The knob shows the current gear (R, N, 1, 2...).
 * **RESET** above the lever puts the car back on the road (F11).
 
-In the pause menu and the quit questions: the D-pad at the left moves in the menu (left / right change the music and sound volumes and answer yes / no) and **ACEPTAR** or a tap anywhere else accepts.
+In the pause menu and the quit questions: the D-pad at the left moves in the menu (left / right change the music and sound volumes and answer yes / no) and **ACCEPT** or a tap anywhere else accepts.
 
 After a race the system keyboard opens for the player name; tap the screen to show it again.
 
@@ -78,15 +113,6 @@ Options (in `nfs2se.conf`): `TouchControls`, `TouchSteering`, `TouchOpacity`, `T
 * The C++ game code is the `src/Cpp` submodule from [Ligutrino/NFSIISE-CPP](https://github.com/Ligutrino/NFSIISE-CPP) (branch `android`: the code regenerated with 64-bit host support plus the cockpit view).
 * Test builds are `<wrapper version>-android.<N>`, where `N` (also the `versionCode`) is in `src/Android/android-version`. A published release builds with `NFS_RELEASE=yes` and is named only `<wrapper version>` (e.g. `2.0.0`).
 * Local build: see "Compile for non-x86 CPUs" → "Android" below.
-
-## Linux x86-64 2.0.0 (native 64-bit)
-
-Version 2.0.0 also has a native 64-bit Linux build of the C++ translation (`./compile_nfs cpp64`), with the cockpit view (`CockpitView=1`). See [CHANGELOG.md](CHANGELOG.md).
-
-* Download `nfs2se-2.0.0-linux-x86_64.tar.gz` from the release (built on Ubuntu 22.04, needs glibc 2.35 or newer, SDL2 and OpenGL: `sudo apt install libsdl2-2.0-0 libgl1`).
-* Unpack it, copy `fedata` and `gamedata` from the CD-ROM into the unpacked directory, run `./convert_to_lowercase fedata gamedata` and `./nfs2se`.
-* An existing `~/.nfs2se/nfs2se.conf` from an older version does not have the new options; add e.g. `CockpitView=1` by hand.
-* GitHub Actions (`.github/workflows/linux.yml`) builds the tarball on every push; publishing a release (e.g. `v2.0.0`) attaches it to the release, next to the Android APKs.
 
 ## Compile for x86:
 
