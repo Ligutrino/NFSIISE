@@ -654,6 +654,10 @@ void WrapperInit(void)
 
 	if (!f)
 		f = fopen("nfs2se.conf", "r");
+#ifdef __ANDROID__
+	if (!f) /* First run: the template copied as it is into the game folder */
+		f = fopen("nfs2se.conf.template", "r");
+#endif
 	if (!f)
 	{
 		SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, title, "Cannot open configuration file \"nfs2se.conf\"\n", NULL);

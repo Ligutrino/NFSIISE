@@ -36,6 +36,9 @@ jobs:
           ln -s "$PWD/SDL2-${SDL2_VERSION}" src/Android/app/jni/SDL
 
       - name: Build APK
+        env:
+          # A published release is named only by the wrapper version (e.g. 2.0.0), test builds get "-android.N"
+          NFS_RELEASE: ${{ github.event_name == 'release' && 'yes' || 'no' }}
         run: |
           export ANDROID_HOME="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           ./compile_nfs android
@@ -44,7 +47,11 @@ jobs:
         run: |
           N=$(tr -dc '0-9' < src/Android/android-version)
           W=$(grep WRAPPER_VERSION src/Version | cut -d'"' -f2)
-          echo "APK_VERSION=$W-android.$N" >> "$GITHUB_ENV"
+          if [[ "${{ github.event_name }}" == release ]]; then
+            echo "APK_VERSION=$W" >> "$GITHUB_ENV"
+          else
+            echo "APK_VERSION=$W-android.$N" >> "$GITHUB_ENV"
+          fi
 
       - uses: actions/upload-artifact@v5
         with:

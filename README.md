@@ -37,7 +37,7 @@ This fork (branch `android`) builds Android APKs of the C++ translation for 32-b
    `nfs2se-2.0.0-universal.apk` works on every device, `nfs2se-2.0.0-arm64-v8a.apk` (64-bit) and `nfs2se-2.0.0-armeabi-v7a.apk` (32-bit, e.g. Chromecast with Google TV) are smaller.
    The APK is signed with the debug key from `src/Android/app`; uninstall an APK signed with another key first.
 2. Create the `/sdcard/NFSIISE` directory and copy into it `gamedata`, `fedata`, `install.win`, `text.*` (see "Run" below) and the configuration file:
-   `adb push "Need For Speed II SE/nfs2se.conf.template" /sdcard/NFSIISE/nfs2se.conf`.
+   `adb push nfs2se.conf.template /sdcard/NFSIISE/` (it is read when `nfs2se.conf` is missing; rename it to `nfs2se.conf` for your own settings).
 3. Start the game (allow the storage access if Android asks for it).
 
 ### Touch controls
@@ -53,11 +53,15 @@ They work as a virtual joystick named "NFSIISE Touch Controls", so the game must
 
 During the race:
 
-* **Steering**: the half wheel at the bottom left (move the knob with the thumb), or tilt the device. The `VOLANTE` / `INCLINAR` switch at the top left changes between them (only when the device has an accelerometer) and is remembered.
-* **ACELERAR** (gas) and **FRENO** (brake) at the bottom right, the thumb can slide between them. With the automatic transmission, reverse is: shift down while stopped, then accelerate.
-* **FRENO DE MANO** (handbrake), **VISTA** (camera, also the cockpit view), **MIRAR ATRAS** (look back), **BOCINA** (horn), gear buttons at the left, pause at the right.
+* **Steering**: the half wheel at the bottom left (move the knob with the thumb; hidden with tilt steering), or tilt the device. The `VOLANTE` / `INCLINAR` switch at the top left changes between them (only when the device has an accelerometer) and is remembered.
+* **ACELERAR** (gas) and **FRENO** (brake) at the bottom right, the thumb can slide between them. With the automatic transmission, reverse is: shift down to R while stopped, then accelerate.
+* **FRENO DE MANO** (handbrake), **VISTA** (camera, also the cockpit view), **MIRAR ATRAS** (look back), **BOCINA** (horn), pause at the right.
+* **Sequential gear lever** at the left: tap + / - or slide up / down. The knob shows the current gear (R, N, 1, 2...).
+* **RESET** above the lever puts the car back on the road (F11).
 
-In the pause menu: the up / down arrows move in the menu, the wheel works as left / right (music and sound volumes, the yes / no questions) and **ACEPTAR** or a tap anywhere else accepts.
+In the pause menu and the quit questions: the D-pad at the left moves in the menu (left / right change the music and sound volumes and answer yes / no) and **ACEPTAR** or a tap anywhere else accepts.
+
+After a race the system keyboard opens for the player name; tap the screen to show it again.
 
 Options (in `nfs2se.conf`): `TouchControls`, `TouchSteering`, `TouchOpacity`, `TouchScale`, `TouchButtons`, `TiltSensitivity`, `TiltDeadzone`, `TiltInvert`. See the comments in `nfs2se.conf.template`.
 
@@ -72,7 +76,7 @@ Options (in `nfs2se.conf`): `TouchControls`, `TouchSteering`, `TouchOpacity`, `T
 
 * GitHub Actions (`.github/workflows/android.yml`) builds the APKs (`armeabi-v7a`, `arm64-v8a` and universal) on every push and attaches them to the run as an artifact. Publishing a GitHub release also attaches the APKs and the configuration template to it.
 * The C++ game code is the `src/Cpp` submodule from [Ligutrino/NFSIISE-CPP](https://github.com/Ligutrino/NFSIISE-CPP) (branch `android`: the code regenerated with 64-bit host support plus the cockpit view).
-* The APK version is `<wrapper version>-android.<N>`, where `N` (also the `versionCode`) is in `src/Android/android-version`.
+* Test builds are `<wrapper version>-android.<N>`, where `N` (also the `versionCode`) is in `src/Android/android-version`. A published release builds with `NFS_RELEASE=yes` and is named only `<wrapper version>` (e.g. `2.0.0`).
 * Local build: see "Compile for non-x86 CPUs" → "Android" below.
 
 ## Linux x86-64 2.0.0 (native 64-bit)
@@ -178,7 +182,7 @@ sudo apt install gcc-multilib
   * swedish.
 * Run the game.
 * The game settings files are located in `~/.nfs2se` (`%AppData%\.nfs2se` on Windows). At the first run, the `nfs2se.conf.template` will be copied there. You can modify the file if you want to configure the game. On Windows, you can use `open_config.bat` to open the config file in notepad.
-* On Android devices, copy `gamedata`, `fedata`, `install.win`, `text.*`, `nfs2se.conf` (rename `nfs2se.conf.template` to `nfs2se.conf`) into `/sdcard/NFSIISE` or `/storage/emulated/0/NFSIISE` (create `NFSIISE` directory first).
+* On Android devices, copy `gamedata`, `fedata`, `install.win`, `text.*`, `nfs2se.conf.template` (or your own `nfs2se.conf`) into `/sdcard/NFSIISE` or `/storage/emulated/0/NFSIISE` (create `NFSIISE` directory first).
 * For Batocera Linux devices (an open-source and completely free retro-gaming distribution), tested with version 39:
   * take Windows version (e.g `nfs2se-win32-v1.4.0.zip` under Releases), unpack it,
   * copy original `fedata` and `gamedata` directories into `Need For Speed II SE` directory,

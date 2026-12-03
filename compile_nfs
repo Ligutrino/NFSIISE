@@ -161,7 +161,8 @@ elif [[ $BUILD == "android" ]]; then
 	# Android build number: bump android-version for every APK you hand out
 	ANDROID_N=$(tr -dc '0-9' < android-version)
 	[[ -n $ANDROID_N ]] || { echo "Android/android-version must contain a number"; exit 1; }
-	VERSION="$VERSION-android.$ANDROID_N"
+	# Releases (NFS_RELEASE=yes) are named only by the wrapper version, e.g. "2.0.0"
+	[[ $NFS_RELEASE == "yes" ]] || VERSION="$VERSION-android.$ANDROID_N"
 	echo "Building OpenGL|ES 2 for Android, version: $VERSION (versionCode $ANDROID_N)"
 	sed -e "s/@VERSION@/$VERSION/" -e "s/@VERSION_CODE@/$ANDROID_N/" app/src/main/AndroidManifest.xml.in > app/src/main/AndroidManifest.xml || exit
 	rm -f app/build/outputs/apk/debug/*.apk || exit
