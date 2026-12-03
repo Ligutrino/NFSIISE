@@ -1491,17 +1491,6 @@ void touchControlsRender(int32_t width, int32_t height)
 		const float kx = (l.leverX0 + l.leverX1) / 2.0f;
 		float ky = (l.leverY0 + l.leverY1) / 2.0f;
 		int32_t gear = nfsHudGearIndex;
-		{
-			/* Debug: both gear values of the car when they change */
-			static int32_t lastA = -100, lastB = -100;
-			const int32_t b = nfsHudGear ? nfsHudGear[0] : -1;
-			if (gear != lastA || b != lastB)
-			{
-				lastA = gear;
-				lastB = b;
-				printf("Gear lever: 0x2D9=%d 0x2DA=%d\n", gear, b); fflush(stdout);
-			}
-		}
 		if (g_pressed[C_GEARUP] > 0)
 			ky -= 40.0f * l.u;
 		else if (g_pressed[C_GEARDOWN] > 0)
