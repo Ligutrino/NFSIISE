@@ -200,11 +200,11 @@ static void computeLayout(int32_t w, int32_t h, Layout *l)
 	l->rects[C_RESET].y0 = h - 520.0f * u;
 	l->rects[C_RESET].y1 = h - 456.0f * u;
 
-	/* At the place of the wheel */
-	l->rects[C_DPAD].x0 = l->wheelX - 150.0f * u;
-	l->rects[C_DPAD].x1 = l->wheelX + 150.0f * u;
-	l->rects[C_DPAD].y0 = h - 340.0f * u;
-	l->rects[C_DPAD].y1 = h - 40.0f * u;
+	/* Bottom left corner, same margins as the buttons */
+	l->rects[C_DPAD].x0 = 24.0f * u;
+	l->rects[C_DPAD].x1 = 224.0f * u;
+	l->rects[C_DPAD].y0 = h - 236.0f * u;
+	l->rects[C_DPAD].y1 = h - 36.0f * u;
 }
 
 static BOOL inRect(const Rect *r, float x, float y, float margin)
@@ -619,7 +619,7 @@ static void updateDpad(const Layout *l, float x, float y)
 {
 	const Rect *r = &l->rects[C_DPAD];
 	const float dx = x - (r->x0 + r->x1) / 2.0f, dy = y - (r->y0 + r->y1) / 2.0f;
-	if (dx * dx + dy * dy < SDL_pow(30.0f * l->u, 2.0))
+	if (dx * dx + dy * dy < SDL_pow(20.0f * l->u, 2.0))
 		setArrowKey(0); /* Center */
 	else if (fabsf(dx) > fabsf(dy))
 		setArrowKey(dx < 0.0f ? SDLK_LEFT : SDLK_RIGHT);
@@ -1254,8 +1254,8 @@ static void paintPedal(Canvas *c, int32_t ctrl, BOOL on, float u)
 			break;
 		case C_DPAD:
 		{
-			const float len = SDL_min(hw, hh), aw = 50.0f * u, s = 1.3f * u, d = len - 42.0f * u;
-			const float p[5] = {cx, cy, len, aw, 14.0f * u};
+			const float len = SDL_min(hw, hh), aw = len / 3.0f, s = 0.9f * u, d = len - 28.0f * u;
+			const float p[5] = {cx, cy, len, aw, 10.0f * u};
 			paint(c, sdCross, p, cx - len - 2.0f * u, cy - len - 2.0f * u, cx + len + 2.0f * u, cy + len + 2.0f * u, 0.0f, on ? g_colBgOn : g_colBg);
 			paint(c, sdCross, p, cx - len - 2.0f * u, cy - len - 2.0f * u, cx + len + 2.0f * u, cy + len + 2.0f * u, 2.0f * u, g_colBorder);
 			/* Arrows */
