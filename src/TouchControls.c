@@ -243,15 +243,19 @@ static int32_t hitTest(const Layout *l, float x, float y, BOOL pedalsOnly)
 	return -1;
 }
 
+/* Game (NFS2SE.cpp) */
+extern int32_t *nfsHudGear; /* 0 reverse, 1 neutral, 2 first, ... */
+extern int32_t *nfsRaceTicks; /* Race simulation ticks */
+
 /* Visibility */
 
 #define OVERLAY_RACE 1
 #define OVERLAY_PAUSE 2
 
 
-/* The game polls the joystick from its own thread both in the race and in the pause menu, and nothing
- * the wrapper sees tells them apart. So the pause is followed here: Escape / Back during the race opens it,
- * Escape / Back or Enter (also a tap on the screen) closes it, and leaving the race resets it. */
+/* The game polls the joystick from its own thread both in the race and in the pause menu. The race
+ * simulation tick counter tells them apart: it stops while paused. g_paused / g_pauseMenuItem only follow
+ * the pause menu keys. */
 static volatile BOOL g_paused;
 static volatile int32_t g_pauseMenuItem; /* CONTINUE, RESTART, RACING MUSIC, SOUND EFFECTS, QUIT, QUIT TO SYSTEM */
 
@@ -261,10 +265,23 @@ static int32_t overlayVisible(void)
 	static volatile int32_t lastState = -1;
 	const BOOL realPad = dinputRealJoystickOpen();
 	const int32_t polls = dinputGamePollState();
-	BOOL race, paused;
+	BOOL race, paused, raceTicking;
 	if (!(polls & 5))
 		g_paused = false;
-	race = (polls & 4) || ((polls & 1) && !g_paused);
+	{
+		/* The race simulation counter stops in the pause menu and the quit questions */
+		static volatile int32_t lastTicks;
+		static volatile uint32_t lastTicksChange;
+		const int32_t ticks = nfsRaceTicks ? *nfsRaceTicks : 0;
+		const uint32_t now = SDL_GetTicks();
+		if (ticks != lastTicks)
+		{
+			lastTicks = ticks;
+			lastTicksChange = now;
+		}
+		raceTicking = (int32_t)(now - lastTicksChange) < 300;
+	}
+	race = (polls & 4) || ((polls & 1) && raceTicking);
 	paused = !race && (polls & 1);
 	const int32_t state = (g_touchSeen << 0) | (g_hiddenByKey << 1) | (realPad << 2) | (race << 3) | (paused << 4) | (polls << 5);
 	const int32_t visible = (g_mode != 0 && g_touchSeen && !g_hiddenByKey && !realPad) ? (race ? OVERLAY_RACE : paused ? OVERLAY_PAUSE : 0) : 0;
@@ -1050,7 +1067,6 @@ enum
 
 #define LEVER_KNOB_R(u) (34.0f * (u))
 
-extern int32_t *nfsHudGear; /* Game (NFS2SE.cpp): 0 reverse, 1 neutral, 2 first, ... */
 
 static GLuint g_program, g_vShader, g_fShader;
 static GLint g_aPosLoc, g_aUVLoc, g_uColorLoc;
