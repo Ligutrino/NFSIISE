@@ -11,7 +11,6 @@
 #include <SDL2/SDL_timer.h>
 #include <SDL2/SDL_keyboard.h>
 #include <SDL2/SDL_atomic.h>
-#include <SDL2/SDL_hints.h>
 
 #include <stdio.h>
 
@@ -37,28 +36,47 @@ static const uint8_t sdl_to_windows_scancode_table[100] =
  * thread in GetMessageA_wrap().
  */
 #ifdef __ANDROID__
+#include <jni.h>
+#include <SDL2/SDL_system.h>
+
 static SDL_atomic_t textInputWanted;
 static int textInputShown;
+static void showSystemKeyboard(int show)
+{
+	/* NFSIISE.java shows a plain keyboard (no word predictions) for the game */
+	JNIEnv *env = (JNIEnv *)SDL_AndroidGetJNIEnv();
+	jobject activity = (jobject)SDL_AndroidGetActivity();
+	if (!env || !activity)
+		return;
+	jclass cls = (*env)->GetObjectClass(env, activity);
+	jmethodID method = (*env)->GetStaticMethodID(env, cls, "showGameKeyboard", "(Z)V");
+	if (method)
+		(*env)->CallStaticVoidMethod(env, cls, method, (jboolean)(show != 0));
+	if ((*env)->ExceptionCheck(env))
+		(*env)->ExceptionClear(env);
+	(*env)->DeleteLocalRef(env, cls);
+	(*env)->DeleteLocalRef(env, activity);
+}
 static void updateTextInput(void)
 {
 	const int wanted = SDL_AtomicGet(&textInputWanted) > 0;
 	if (wanted == textInputShown)
 		return;
 	textInputShown = wanted;
-	/* Wrapper.c disables the screen keyboard hint (text events stay on for physical
-	 * keyboards), so enable it only while showing or hiding the system keyboard. */
-	SDL_SetHint(SDL_HINT_ENABLE_SCREEN_KEYBOARD, "1");
-	if (wanted)
-	{
-		SDL_StartTextInput();
-	}
-	else
-	{
-		SDL_StopTextInput();
-		SDL_SetHint(SDL_HINT_ENABLE_SCREEN_KEYBOARD, "0");
-		SDL_StartTextInput(); // Text events again, without the keyboard
-	}
+	showSystemKeyboard(wanted);
 	fprintf(stderr, "Text input: system keyboard %s\n", wanted ? "shown" : "hidden");
+}
+/* A character typed on the system keyboard, as the game's WM_CHAR (Latin-1) */
+JNIEXPORT void JNICALL Java_org_zaps166_NFSIISE_NFSIISE_nativeTypeChar(JNIEnv *env, jclass cls, jint c)
+{
+	(void)env;
+	(void)cls;
+	SDL_Event event;
+	SDL_zero(event);
+	event.type = WM_CHR_SDL;
+	event.user.data1 = (void *)(uintptr_t)(c & 0xFF);
+	event.user.data2 = (void *)(uintptr_t)1; // Repeat count 1
+	SDL_PushEvent(&event);
 }
 void nfsTextInputBegin(void)
 {
@@ -489,8 +507,7 @@ REALIGN STDCALL BOOL GetMessageA_wrap(MSG *msg, void *hWnd, uint32_t wMsgFilterM
 							if (textInputShown)
 							{
 								/* Typing: a tap shows the keyboard again instead of pressing Enter */
-								SDL_SetHint(SDL_HINT_ENABLE_SCREEN_KEYBOARD, "1");
-								SDL_StartTextInput();
+								showSystemKeyboard(1);
 							}
 							else
 #endif
