@@ -11,6 +11,7 @@
 #include <SDL2/SDL_timer.h>
 #include <SDL2/SDL_keyboard.h>
 #include <SDL2/SDL_atomic.h>
+#include <SDL2/SDL_hints.h>
 
 #include <stdio.h>
 
@@ -44,10 +45,19 @@ static void updateTextInput(void)
 	if (wanted == textInputShown)
 		return;
 	textInputShown = wanted;
+	/* Wrapper.c disables the screen keyboard hint (text events stay on for physical
+	 * keyboards), so enable it only while showing or hiding the system keyboard. */
+	SDL_SetHint(SDL_HINT_ENABLE_SCREEN_KEYBOARD, "1");
 	if (wanted)
+	{
 		SDL_StartTextInput();
+	}
 	else
+	{
 		SDL_StopTextInput();
+		SDL_SetHint(SDL_HINT_ENABLE_SCREEN_KEYBOARD, "0");
+		SDL_StartTextInput(); // Text events again, without the keyboard
+	}
 	fprintf(stderr, "Text input: system keyboard %s\n", wanted ? "shown" : "hidden");
 }
 void nfsTextInputBegin(void)
@@ -477,7 +487,11 @@ REALIGN STDCALL BOOL GetMessageA_wrap(MSG *msg, void *hWnd, uint32_t wMsgFilterM
 						{
 #ifdef __ANDROID__
 							if (textInputShown)
-								SDL_StartTextInput(); // Typing: a tap shows the keyboard again instead of pressing Enter
+							{
+								/* Typing: a tap shows the keyboard again instead of pressing Enter */
+								SDL_SetHint(SDL_HINT_ENABLE_SCREEN_KEYBOARD, "1");
+								SDL_StartTextInput();
+							}
 							else
 #endif
 							tapEnterTimerId = SDL_AddTimer(1, tapEnterTimerCallback, NULL);
