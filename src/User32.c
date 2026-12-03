@@ -9,6 +9,10 @@
 #include <SDL2/SDL_events.h>
 #include <SDL2/SDL_video.h>
 #include <SDL2/SDL_timer.h>
+#include <SDL2/SDL_keyboard.h>
+#include <SDL2/SDL_atomic.h>
+
+#include <stdio.h>
 
 static const uint8_t sdl_to_windows_scancode_table[100] =
 {
@@ -23,6 +27,73 @@ static const uint8_t sdl_to_windows_scancode_table[100] =
 	0x4B, 0x50, 0x48, 0x45, 0x35, 0x37, 0x4A, 0x4E, 0x1C, 0x4F,
 	0x50, 0x51, 0x4B, 0x4C, 0x4D, 0x47, 0x48, 0x49, 0x52, 0x53
 };
+
+/*
+ * Text entry (player name after a race, network names): the game calls
+ * nfsTextInputBegin()/nfsTextInputEnd() around its text edit loops. On Android this
+ * shows the system keyboard; its letters come back as SDL_TEXTINPUT (WM_CHAR) and
+ * Backspace/Enter as key presses. Called from the game thread, applied by the window
+ * thread in GetMessageA_wrap().
+ */
+#ifdef __ANDROID__
+#include <jni.h>
+#include <SDL2/SDL_system.h>
+
+static SDL_atomic_t textInputWanted;
+static int textInputShown;
+static void showSystemKeyboard(int show)
+{
+	/* NFSIISE.java shows a plain keyboard (no word predictions) for the game */
+	JNIEnv *env = (JNIEnv *)SDL_AndroidGetJNIEnv();
+	jobject activity = (jobject)SDL_AndroidGetActivity();
+	if (!env || !activity)
+		return;
+	jclass cls = (*env)->GetObjectClass(env, activity);
+	jmethodID method = (*env)->GetStaticMethodID(env, cls, "showGameKeyboard", "(Z)V");
+	if (method)
+		(*env)->CallStaticVoidMethod(env, cls, method, (jboolean)(show != 0));
+	if ((*env)->ExceptionCheck(env))
+		(*env)->ExceptionClear(env);
+	(*env)->DeleteLocalRef(env, cls);
+	(*env)->DeleteLocalRef(env, activity);
+}
+static void updateTextInput(void)
+{
+	const int wanted = SDL_AtomicGet(&textInputWanted) > 0;
+	if (wanted == textInputShown)
+		return;
+	textInputShown = wanted;
+	showSystemKeyboard(wanted);
+	fprintf(stderr, "Text input: system keyboard %s\n", wanted ? "shown" : "hidden");
+}
+/* A character typed on the system keyboard, as the game's WM_CHAR (Latin-1) */
+JNIEXPORT void JNICALL Java_org_zaps166_NFSIISE_NFSIISE_nativeTypeChar(JNIEnv *env, jclass cls, jint c)
+{
+	(void)env;
+	(void)cls;
+	SDL_Event event;
+	SDL_zero(event);
+	event.type = WM_CHR_SDL;
+	event.user.data1 = (void *)(uintptr_t)(c & 0xFF);
+	event.user.data2 = (void *)(uintptr_t)1; // Repeat count 1
+	SDL_PushEvent(&event);
+}
+void nfsTextInputBegin(void)
+{
+	SDL_AtomicAdd(&textInputWanted, 1);
+}
+void nfsTextInputEnd(void)
+{
+	SDL_AtomicAdd(&textInputWanted, -1);
+}
+#else
+void nfsTextInputBegin(void)
+{
+}
+void nfsTextInputEnd(void)
+{
+}
+#endif
 
 extern int32_t winWidth, winHeight;
 extern uint32_t fullScreenFlag;
@@ -189,6 +260,9 @@ REALIGN STDCALL BOOL GetMessageA_wrap(MSG *msg, void *hWnd, uint32_t wMsgFilterM
 	do
 	{
 		br = true;
+#ifdef __ANDROID__
+		updateTextInput();
+#endif
 		if (SDL_WaitEventTimeout(&event, 1))
 		{
 			switch (event.type)
@@ -429,6 +503,14 @@ REALIGN STDCALL BOOL GetMessageA_wrap(MSG *msg, void *hWnd, uint32_t wMsgFilterM
 					{
 						if (touchTimeStamp > 0 && tapEnterTimerId == 0 && SDL_GetTicks() - touchTimeStamp < 250)
 						{
+#ifdef __ANDROID__
+							if (textInputShown)
+							{
+								/* Typing: a tap shows the keyboard again instead of pressing Enter */
+								showSystemKeyboard(1);
+							}
+							else
+#endif
 							tapEnterTimerId = SDL_AddTimer(1, tapEnterTimerCallback, NULL);
 						}
 						touchId = 0;

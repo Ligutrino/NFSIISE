@@ -3,7 +3,7 @@
 #	Linux:   "~/.nfs2se/nfs2se.conf",
 #	Windows: "%AppData%\.nfs2se\nfs2se.conf",
 #	macOS:   "~/Library/Application Support/nfs2se/nfs2se.conf",
-#	Android: "/sdcard/NFSIISE/nfs2se.conf".
+#	Android: "/sdcard/NFSIISE/nfs2se.conf" (if missing, "/sdcard/NFSIISE/nfs2se.conf.template" is read).
 #Leave empty line at the end of the file!
 #You can add "#" at the beginning of the line to disable the configuration line!
 
@@ -75,11 +75,14 @@
 #	      buttons - see "TouchButtons", pause - Back / Escape.
 #	    Select the joystick for player 1 in the game controls menu and assign every control by touching it
 #	    (the controls are shown while the game waits for a control). The game needs "look back" and "horn" too.
-#	    Race: half wheel or tilt, gas (ACELERAR), brake (FRENO), handbrake, gear up / down, camera (VISTA),
-#	          look back, horn, pause and the wheel / tilt switch (VOLANTE / INCLINAR, only with an accelerometer).
-#	    Pause menu: up / down arrows, the wheel as left / right (volumes, yes / no) and ACEPTAR (Enter),
+#	    Race: half wheel (hidden with tilt steering) or tilt, gas (ACELERAR), brake (FRENO), handbrake,
+#	          sequential gear lever (tap + / - or slide up / down, shows the current gear: R, N, 1...),
+#	          RESET (puts the car back on the road, F11), camera (VISTA), look back, horn, pause and the
+#	          wheel / tilt switch (VOLANTE / INCLINAR, only with an accelerometer).
+#	    Pause menu and quit questions: D-pad (arrows, left / right also change volumes) and ACEPTAR (Enter),
 #	          a tap anywhere else is Enter too. The pause is followed by Back / Escape and Enter.
-#	    Reverse with the automatic transmission: shift down while stopped, then accelerate.
+#	    Name entry after a race: the system keyboard opens by itself, tap the screen to show it again.
+#	    Reverse with the automatic transmission: shift down to R while stopped, then accelerate.
 #	    The labels use the game language (first line of "install.win"), Spanish names are shown here.
 #TouchSteering (Android):
 #	wheel - Half steering wheel moved with the thumb (default)

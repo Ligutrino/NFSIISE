@@ -17,14 +17,14 @@ jobs:
   apk:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           submodules: false
 
       - name: Fetch C++ game code
         run: git submodule update --init --depth 1 src/Cpp
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 17
@@ -36,6 +36,9 @@ jobs:
           ln -s "$PWD/SDL2-${SDL2_VERSION}" src/Android/app/jni/SDL
 
       - name: Build APK
+        env:
+          # A published release is named only by the wrapper version (e.g. 2.0.0), test builds get "-android.N"
+          NFS_RELEASE: ${{ github.event_name == 'release' && 'yes' || 'no' }}
         run: |
           export ANDROID_HOME="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           ./compile_nfs android
@@ -44,16 +47,20 @@ jobs:
         run: |
           N=$(tr -dc '0-9' < src/Android/android-version)
           W=$(grep WRAPPER_VERSION src/Version | cut -d'"' -f2)
-          echo "APK_VERSION=$W-android.$N" >> "$GITHUB_ENV"
+          if [[ "${{ github.event_name }}" == release ]]; then
+            echo "APK_VERSION=$W" >> "$GITHUB_ENV"
+          else
+            echo "APK_VERSION=$W-android.$N" >> "$GITHUB_ENV"
+          fi
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: nfs2se-${{ env.APK_VERSION }}
           path: src/Android/app/build/outputs/apk/debug/*.apk
 
       - name: Attach APK and conf template to the release
-        # Not for Linux releases (tag with "linux", e.g. v2.0.0-linux-x86_64)
-        if: github.event_name == 'release' && !contains(github.event.release.tag_name, 'linux')
+        # One release (e.g. v2.0.0) holds the Android APKs and the Linux tarball
+        if: github.event_name == 'release'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

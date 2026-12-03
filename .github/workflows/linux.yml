@@ -52,8 +52,8 @@ jobs:
           path: pkg/${{ env.PKG_NAME }}
 
       - name: Attach the tarball to the release
-        # Only Linux releases (tag with "linux", e.g. v2.0.0-linux-x86_64)
-        if: github.event_name == 'release' && contains(github.event.release.tag_name, 'linux')
+        # One release (e.g. v2.0.0) holds the Linux tarball and the Android APKs
+        if: github.event_name == 'release'
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "${{ github.event.release.tag_name }}" pkg/*.tar.gz pkg/*.sha256 --clobber -R "$GITHUB_REPOSITORY"

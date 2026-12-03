@@ -1,6 +1,6 @@
 # Changelog 2.0.0
 
-Changes in Ligutrino/NFSIISE 2.0.0 (branch `android`) compared with zaps166/NFSIISE `master` (wrapper 1.4.0).
+Changes in Ligutrino/NFSIISE 2.0.0 (branch `main`) compared with zaps166/NFSIISE `master` (wrapper 1.4.0).
 
 ## All platforms
 
@@ -25,21 +25,24 @@ Changes in Ligutrino/NFSIISE 2.0.0 (branch `android`) compared with zaps166/NFSI
 
 - Native 64-bit build of the C++ translation (`./compile_nfs cpp64`), OpenGL 2. No 32-bit (multilib) libraries are needed.
 - Release tarball `nfs2se-2.0.0-linux-x86_64.tar.gz` (binary, `nfs2se.conf.template`, `install.win`, `text.*`, `convert_to_lowercase`, `nfs2se.desktop`, `nfs2se.png`), built by GitHub Actions (`.github/workflows/linux.yml`) on Ubuntu 22.04: runs on glibc 2.35 and newer (Ubuntu 22.04+, Linux Mint 21+, Debian 12+).
-- The workflow attaches the tarball to a published release whose tag contains `linux` (for example `v2.0.0-linux-x86_64`); the Android workflow skips those releases.
+- The workflow attaches the tarball to a published release (for example `v2.0.0`), next to the Android APKs.
 
 ## Android
 
 ### APKs
 - One APK per CPU, plus a universal APK: `armeabi-v7a` (32-bit, for example Chromecast with Google TV), `arm64-v8a` (64-bit) and `universal` (both).
 - Native libraries are aligned for 16 KB memory pages (Android 15 and later).
-- Version `<wrapper>-android.N`. APKs are signed with a fixed debug key from the repository, so newer builds install over older ones.
+- Releases are named by the wrapper version (`2.0.0`, `nfs2se-2.0.0-<cpu>.apk`), test builds from branches are `<wrapper>-android.N`. The version code is the build number, so a release installs over the test builds. APKs are signed with a fixed debug key from the repository, so newer builds install over older ones.
 - GitHub Actions workflow builds the APKs and attaches them, with `nfs2se.conf.template`, to a published release.
 
 ### On-screen touch controls
 - Shown after the first touch when no gamepad is connected (`TouchControls`, `TouchOpacity`, `TouchScale`, `TouchButtons`).
 - Steering with a half steering wheel or by tilting the device (`TouchSteering`, `TiltSensitivity`, `TiltDeadzone`, `TiltInvert`). A switch changes between the two during the game.
-- Buttons: gas, brake, handbrake, gear up and down, camera view, look back, horn and pause.
-- In the pause menu: arrows, the wheel as left and right (volumes, quit questions) and an accept button.
+- Buttons: gas, brake, handbrake, camera view, look back, horn, pause and RESET (puts the car back on the road, F11).
+- Sequential gear lever: tap + / - or slide up / down. It shows the current gear (R, N, 1, 2...).
+- The steering wheel is hidden while tilt steering is on.
+- In the pause menu and the quit questions: a D-pad and an accept button.
+- The system keyboard opens for the player name after a race.
 - Labels in the game language, taken from `install.win`.
 
 ### System
@@ -48,4 +51,5 @@ Changes in Ligutrino/NFSIISE 2.0.0 (branch `android`) compared with zaps166/NFSI
 - High-resolution launcher icons and an Android TV banner.
 
 ### Configuration
+- If `/sdcard/NFSIISE/nfs2se.conf` is missing, `nfs2se.conf.template` from the same folder is read, so the template can be copied as it is.
 - `nfs2se.conf.template` documents all options, including the new ones: `TouchControls`, `TouchSteering`, `TouchOpacity`, `TouchScale`, `TouchButtons`, `TiltSensitivity`, `TiltDeadzone`, `TiltInvert`, `JoystickDebug` and `CockpitView`.

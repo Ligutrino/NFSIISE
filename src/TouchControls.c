@@ -7,7 +7,7 @@
  * joystick when no real gamepad is connected. Its layout mimics a gamepad on
  * Android, so the in-game joystick configuration of a real gamepad also works:
  *   axis 0 - steering (half wheel or tilt), axis 4 - brake (L trigger), axis 5 - gas (R trigger)
- *   buttons - handbrake, gear up, gear down, camera, look back, horn (configurable, see TouchButtons)
+ *   buttons - handbrake, gear up, gear down, camera, look back, horn (configurable, see TouchButtons), reset (F11)
  * Pause sends the Android Back key (Escape).
  *
  * The controls are visible when the screen was touched, no real gamepad is open,
@@ -46,6 +46,8 @@ enum
 	C_HORN,
 	C_STEERMODE, /* Wheel / tilt switch, only with an accelerometer */
 	C_MENUOK, /* Pause menu only, Enter (gear up / down are the arrows there) */
+	C_RESET, /* Puts the car back on the road (F11, player 1 reset key) */
+	C_DPAD, /* Pause menu and quit questions only: arrow keys */
 	C_COUNT
 };
 
@@ -80,7 +82,10 @@ typedef struct
 {
 	SDL_FingerID id;
 	int32_t ctrl; /* -1 - free */
+	BOOL lever; /* On the gear lever: ctrl is C_LEVER_IDLE until a slide picks gear up / down */
+	float startY;
 } Finger;
+#define C_LEVER_IDLE C_COUNT /* Finger on the gear lever, not shifting (not a real control) */
 static Finger g_fingers[MAX_FINGERS];
 static BOOL g_fingersInit;
 
@@ -99,6 +104,7 @@ typedef struct
 {
 	float u;
 	float wheelX, wheelY, wheelOuter, wheelInner, wheelKnobOrbit, wheelKnob;
+	float leverX0, leverY0, leverX1, leverY1;
 	Rect rects[C_COUNT]; /* Wheel: bounding box of the drawn ring */
 } Layout;
 
@@ -135,14 +141,18 @@ static void computeLayout(int32_t w, int32_t h, Layout *l)
 	l->rects[C_HANDBRAKE].y0 = h - 372.0f * u;
 	l->rects[C_HANDBRAKE].y1 = h - 300.0f * u;
 
-	r = 36.0f * u;
-	cx = 80.0f * u;
-	cy = h - 394.0f * u;
-	l->rects[C_GEARUP].x0 = cx - r; l->rects[C_GEARUP].x1 = cx + r;
-	l->rects[C_GEARUP].y0 = cy - r; l->rects[C_GEARUP].y1 = cy + r;
-	cy = h - 286.0f * u;
-	l->rects[C_GEARDOWN].x0 = cx - r; l->rects[C_GEARDOWN].x1 = cx + r;
-	l->rects[C_GEARDOWN].y0 = cy - r; l->rects[C_GEARDOWN].y1 = cy + r;
+	/* Sequential gear lever: upper half shifts up, lower half shifts down */
+	l->leverX0 = 34.0f * u;
+	l->leverX1 = 126.0f * u;
+	l->leverY0 = h - 440.0f * u;
+	l->leverY1 = h - 240.0f * u;
+	l->rects[C_GEARUP].x0 = l->rects[C_GEARDOWN].x0 = l->leverX0;
+	l->rects[C_GEARUP].x1 = l->rects[C_GEARDOWN].x1 = l->leverX1;
+	/* Tapping the "+" / "-" ends shifts at once, the middle shifts by sliding */
+	l->rects[C_GEARUP].y0 = l->leverY0;
+	l->rects[C_GEARUP].y1 = l->leverY0 + 56.0f * u;
+	l->rects[C_GEARDOWN].y0 = l->leverY1 - 56.0f * u;
+	l->rects[C_GEARDOWN].y1 = l->leverY1;
 
 	/* Out of the game HUD (top bar, about 15% of the 4:3 picture): in the right black bar if it is wide enough, otherwise below the HUD */
 	hudBottom = h * 0.155f;
@@ -183,6 +193,18 @@ static void computeLayout(int32_t w, int32_t h, Layout *l)
 	l->rects[C_STEERMODE].y1 = hudBottom + 80.0f * u;
 
 	l->rects[C_MENUOK] = l->rects[C_GAS];
+
+	/* Above the gear buttons */
+	l->rects[C_RESET].x0 = 24.0f * u;
+	l->rects[C_RESET].x1 = 136.0f * u;
+	l->rects[C_RESET].y0 = h - 520.0f * u;
+	l->rects[C_RESET].y1 = h - 456.0f * u;
+
+	/* Bottom left corner, same margins as the buttons */
+	l->rects[C_DPAD].x0 = 24.0f * u;
+	l->rects[C_DPAD].x1 = 224.0f * u;
+	l->rects[C_DPAD].y0 = h - 236.0f * u;
+	l->rects[C_DPAD].y1 = h - 36.0f * u;
 }
 
 static BOOL inRect(const Rect *r, float x, float y, float margin)
@@ -192,7 +214,11 @@ static BOOL inRect(const Rect *r, float x, float y, float margin)
 
 static BOOL shownInPause(int32_t ctrl)
 {
-	return ctrl == C_PAUSE || ctrl == C_STEERMODE || ctrl == C_GEARUP || ctrl == C_GEARDOWN || ctrl == C_MENUOK;
+	return ctrl == C_PAUSE || ctrl == C_STEERMODE || ctrl == C_DPAD || ctrl == C_MENUOK;
+}
+static BOOL ctrlShown(int32_t ctrl, BOOL pause)
+{
+	return pause ? shownInPause(ctrl) : (ctrl != C_MENUOK && ctrl != C_DPAD);
 }
 
 static int32_t hitTest(const Layout *l, float x, float y, BOOL pedalsOnly)
@@ -206,13 +232,16 @@ static int32_t hitTest(const Layout *l, float x, float y, BOOL pedalsOnly)
 			continue;
 		if (i == C_STEERMODE && !g_accelAvailable)
 			continue;
-		if (g_pauseOnly ? !shownInPause(i) : i == C_MENUOK)
+		if (!ctrlShown(i, g_pauseOnly))
 			continue;
 		if (inRect(&l->rects[i], x, y, margin))
 			return i;
 	}
 
-	if (!pedalsOnly && (!g_tiltSteering || g_pauseOnly))
+	if (!pedalsOnly && !g_pauseOnly && x >= l->leverX0 - margin && x < l->leverX1 + margin && y >= l->leverY0 - margin && y < l->leverY1 + margin)
+		return C_LEVER_IDLE;
+
+	if (!pedalsOnly && !g_tiltSteering && !g_pauseOnly)
 	{
 		const float dx = x - l->wheelX, dy = y - l->wheelY;
 		if (dx * dx + dy * dy <= SDL_pow(l->wheelOuter + 40.0f * l->u, 2.0))
@@ -222,15 +251,20 @@ static int32_t hitTest(const Layout *l, float x, float y, BOOL pedalsOnly)
 	return -1;
 }
 
+/* Game (NFS2SE.cpp) */
+extern int32_t nfsHudGearIndex; /* 0 reverse, 1 neutral, 2 first, ... */
+extern int32_t *nfsHudGear; /* HUD copy of car+0x2DA */
+extern int32_t *nfsRaceTicks; /* Race simulation ticks */
+
 /* Visibility */
 
 #define OVERLAY_RACE 1
 #define OVERLAY_PAUSE 2
 
 
-/* The game polls the joystick from its own thread both in the race and in the pause menu, and nothing
- * the wrapper sees tells them apart. So the pause is followed here: Escape / Back during the race opens it,
- * Escape / Back or Enter (also a tap on the screen) closes it, and leaving the race resets it. */
+/* The game polls the joystick from its own thread both in the race and in the pause menu. The race
+ * simulation tick counter tells them apart: it stops while paused. g_paused / g_pauseMenuItem only follow
+ * the pause menu keys. */
 static volatile BOOL g_paused;
 static volatile int32_t g_pauseMenuItem; /* CONTINUE, RESTART, RACING MUSIC, SOUND EFFECTS, QUIT, QUIT TO SYSTEM */
 
@@ -240,10 +274,23 @@ static int32_t overlayVisible(void)
 	static volatile int32_t lastState = -1;
 	const BOOL realPad = dinputRealJoystickOpen();
 	const int32_t polls = dinputGamePollState();
-	BOOL race, paused;
+	BOOL race, paused, raceTicking;
 	if (!(polls & 5))
 		g_paused = false;
-	race = (polls & 4) || ((polls & 1) && !g_paused);
+	{
+		/* The race simulation counter stops in the pause menu and the quit questions */
+		static volatile int32_t lastTicks;
+		static volatile uint32_t lastTicksChange;
+		const int32_t ticks = nfsRaceTicks ? *nfsRaceTicks : 0;
+		const uint32_t now = SDL_GetTicks();
+		if (ticks != lastTicks)
+		{
+			lastTicks = ticks;
+			lastTicksChange = now;
+		}
+		raceTicking = (int32_t)(now - lastTicksChange) < 300;
+	}
+	race = (polls & 4) || ((polls & 1) && raceTicking);
 	paused = !race && (polls & 1);
 	const int32_t state = (g_touchSeen << 0) | (g_hiddenByKey << 1) | (realPad << 2) | (race << 3) | (paused << 4) | (polls << 5);
 	const int32_t visible = (g_mode != 0 && g_touchSeen && !g_hiddenByKey && !realPad) ? (race ? OVERLAY_RACE : paused ? OVERLAY_PAUSE : 0) : 0;
@@ -435,7 +482,7 @@ static void pushKey(SDL_Keycode sym, SDL_Scancode scancode, BOOL pressed)
 	event.key.keysym.scancode = scancode;
 	SDL_PushEvent(&event);
 }
-static void setWheelKey(SDL_Keycode sym);
+static void setArrowKey(SDL_Keycode sym);
 static void pushBackKey(BOOL pressed)
 {
 	pushKey(SDLK_AC_BACK, SDL_SCANCODE_AC_BACK, pressed);
@@ -463,27 +510,30 @@ static void pressCtrl(int32_t ctrl)
 	{
 		if (ctrl == C_PAUSE)
 			pushBackKey(true);
+		else if (ctrl == C_RESET)
+			pushKey(SDLK_F11, SDL_SCANCODE_F11, true);
 		else if (ctrl == C_STEERMODE)
 			toggleSteering();
-		else if (g_pauseOnly && (ctrl == C_GEARUP || ctrl == C_GEARDOWN || ctrl == C_MENUOK))
+		else if (g_pauseOnly && ctrl == C_MENUOK)
 			pushMenuKey(ctrl, true);
 	}
 }
 static void releaseCtrl(int32_t ctrl)
 {
-	if (g_pressed[ctrl] <= 0)
+	if (ctrl >= C_COUNT || g_pressed[ctrl] <= 0)
 		return;
 	if (--g_pressed[ctrl] == 0)
 	{
 		if (ctrl == C_PAUSE)
 			pushBackKey(false);
+		else if (ctrl == C_RESET)
+			pushKey(SDLK_F11, SDL_SCANCODE_F11, false);
 		else if (g_menuKey[ctrl])
 			pushMenuKey(ctrl, false);
 		else if (ctrl == C_WHEEL)
-		{
 			g_wheelSteer = 0.0f;
-			setWheelKey(0);
-		}
+		else if (ctrl == C_DPAD)
+			setArrowKey(0);
 	}
 }
 
@@ -511,14 +561,30 @@ static Finger *findFinger(SDL_FingerID id)
 	return NULL;
 }
 
-/* In the pause menu the wheel sends Left / Right (volumes, yes / no), repeated while it is held turned */
-static SDL_Keycode g_wheelKey;
-static SDL_TimerID g_wheelKeyTimer;
-static Uint32 SDLCALL wheelKeyRepeat(Uint32 interval, void *param)
+/* In the pause menu and the quit questions the D-pad sends the arrow keys. Left / Right
+ * (volumes) repeat while held; Up / Down don't, so the pause menu item can be followed. */
+static SDL_Keycode g_arrowKey;
+static SDL_TimerID g_arrowKeyTimer;
+static SDL_Scancode arrowScancode(SDL_Keycode sym)
 {
-	const SDL_Keycode sym = g_wheelKey;
+	switch (sym)
+	{
+		case SDLK_LEFT:
+			return SDL_SCANCODE_LEFT;
+		case SDLK_RIGHT:
+			return SDL_SCANCODE_RIGHT;
+		case SDLK_UP:
+			return SDL_SCANCODE_UP;
+		default:
+			return SDL_SCANCODE_DOWN;
+	}
+}
+static Uint32 SDLCALL arrowKeyRepeat(Uint32 interval, void *param)
+{
+	const SDL_Keycode sym = g_arrowKey;
+	(void)interval;
 	(void)param;
-	if (sym)
+	if (sym == SDLK_LEFT || sym == SDLK_RIGHT)
 	{
 		SDL_Event event;
 		memset(&event, 0, sizeof event);
@@ -526,28 +592,40 @@ static Uint32 SDLCALL wheelKeyRepeat(Uint32 interval, void *param)
 		event.key.state = SDL_PRESSED;
 		event.key.repeat = 1;
 		event.key.keysym.sym = sym;
-		event.key.keysym.scancode = (sym == SDLK_LEFT) ? SDL_SCANCODE_LEFT : SDL_SCANCODE_RIGHT;
+		event.key.keysym.scancode = arrowScancode(sym);
 		SDL_PushEvent(&event);
 	}
 	return 120;
 }
-static void setWheelKey(SDL_Keycode sym)
+static void setArrowKey(SDL_Keycode sym)
 {
-	if (sym == g_wheelKey)
+	if (sym == g_arrowKey)
 		return;
-	if (g_wheelKeyTimer)
+	if (g_arrowKeyTimer)
 	{
-		SDL_RemoveTimer(g_wheelKeyTimer);
-		g_wheelKeyTimer = 0;
+		SDL_RemoveTimer(g_arrowKeyTimer);
+		g_arrowKeyTimer = 0;
 	}
-	if (g_wheelKey)
-		pushKey(g_wheelKey, (g_wheelKey == SDLK_LEFT) ? SDL_SCANCODE_LEFT : SDL_SCANCODE_RIGHT, false);
-	g_wheelKey = sym;
+	if (g_arrowKey)
+		pushKey(g_arrowKey, arrowScancode(g_arrowKey), false);
+	g_arrowKey = sym;
 	if (sym)
 	{
-		pushKey(sym, (sym == SDLK_LEFT) ? SDL_SCANCODE_LEFT : SDL_SCANCODE_RIGHT, true);
-		g_wheelKeyTimer = SDL_AddTimer(400, wheelKeyRepeat, NULL);
+		pushKey(sym, arrowScancode(sym), true);
+		if (sym == SDLK_LEFT || sym == SDLK_RIGHT)
+			g_arrowKeyTimer = SDL_AddTimer(400, arrowKeyRepeat, NULL);
 	}
+}
+static void updateDpad(const Layout *l, float x, float y)
+{
+	const Rect *r = &l->rects[C_DPAD];
+	const float dx = x - (r->x0 + r->x1) / 2.0f, dy = y - (r->y0 + r->y1) / 2.0f;
+	if (dx * dx + dy * dy < SDL_pow(20.0f * l->u, 2.0))
+		setArrowKey(0); /* Center */
+	else if (fabsf(dx) > fabsf(dy))
+		setArrowKey(dx < 0.0f ? SDLK_LEFT : SDLK_RIGHT);
+	else
+		setArrowKey(dy < 0.0f ? SDLK_UP : SDLK_DOWN);
 }
 
 static void updateWheel(const Layout *l, float x, float y)
@@ -555,8 +633,6 @@ static void updateWheel(const Layout *l, float x, float y)
 	float a = atan2f(x - l->wheelX, l->wheelY - y) * 180.0f / (float)M_PI;
 	a /= WHEEL_MAX_DEG;
 	g_wheelSteer = SDL_clamp(a, -1.0f, 1.0f);
-	if (g_pauseOnly)
-		setWheelKey(g_wheelSteer < -0.35f ? SDLK_LEFT : g_wheelSteer > 0.35f ? SDLK_RIGHT : 0);
 }
 
 BOOL touchControlsHandleFinger(const SDL_Event *event)
@@ -613,14 +689,20 @@ BOOL touchControlsHandleFinger(const SDL_Event *event)
 				{
 					g_fingers[i].id = tf->fingerId;
 					g_fingers[i].ctrl = ctrl;
+					g_fingers[i].lever = (ctrl == C_LEVER_IDLE || ctrl == C_GEARUP || ctrl == C_GEARDOWN);
+					g_fingers[i].startY = y;
 					break;
 				}
 			}
 			if (i == MAX_FINGERS)
 				return true;
+			if (ctrl == C_LEVER_IDLE)
+				return true; /* Waits for a slide */
 			pressCtrl(ctrl);
 			if (ctrl == C_WHEEL)
 				updateWheel(&l, x, y);
+			else if (ctrl == C_DPAD)
+				updateDpad(&l, x, y);
 			return true;
 		case SDL_FINGERMOTION:
 			f = findFinger(tf->fingerId);
@@ -629,6 +711,20 @@ BOOL touchControlsHandleFinger(const SDL_Event *event)
 			if (f->ctrl == C_WHEEL)
 			{
 				updateWheel(&l, x, y);
+			}
+			else if (f->ctrl == C_DPAD)
+			{
+				updateDpad(&l, x, y);
+			}
+			else if (f->lever && f->ctrl == C_LEVER_IDLE)
+			{
+				/* One shift per slide, held until the finger is lifted */
+				const float dy = y - f->startY;
+				if (dy <= -30.0f * l.u || dy >= 30.0f * l.u)
+				{
+					f->ctrl = dy < 0.0f ? C_GEARUP : C_GEARDOWN;
+					pressCtrl(f->ctrl);
+				}
 			}
 			else if (f->ctrl == C_GAS || f->ctrl == C_BRAKE || f->ctrl == C_HANDBRAKE)
 			{
@@ -768,6 +864,13 @@ static float sdHalfRing(const float *p, float x, float y)
 	const float d = sqrtf(dx * dx + dy * dy);
 	return SDL_max(SDL_max(d - p[2], p[3] - d), dy);
 }
+static float sdCross(const float *p, float x, float y)
+{
+	/* p: cx, cy, arm half length, arm half width, radius */
+	const float h[5] = {p[0], p[1], p[2], p[3], p[4]};
+	const float v[5] = {p[0], p[1], p[3], p[2], p[4]};
+	return SDL_min(sdRoundRect(h, x, y), sdRoundRect(v, x, y));
+}
 static float sdSegment(const float *p, float x, float y)
 {
 	/* p: x0, y0, x1, y1, half thickness */
@@ -858,6 +961,16 @@ static const struct
 	{'X', {0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11}},
 	{'Y', {0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04}},
 	{'Z', {0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F}},
+	{'1', {0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E}},
+	{'2', {0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F}},
+	{'3', {0x1F, 0x02, 0x04, 0x02, 0x01, 0x11, 0x0E}},
+	{'4', {0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02}},
+	{'5', {0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E}},
+	{'6', {0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E}},
+	{'7', {0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08}},
+	{'8', {0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E}},
+	{'+', {0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00}},
+	{'-', {0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00}},
 };
 
 /* Text centered at (cx, cy), "cell" is the size of one font pixel */
@@ -907,7 +1020,7 @@ static void paintText(Canvas *c, const char *text, float cx, float cy, float cel
 /* Labels in the language of the game (first line of "install.win") */
 enum
 {
-	L_GAS, L_BRAKE, L_HANDBRAKE1, L_HANDBRAKE2, L_VIEW, L_LOOKBACK1, L_LOOKBACK2, L_HORN, L_WHEEL, L_TILT, L_ACCEPT,
+	L_GAS, L_BRAKE, L_HANDBRAKE1, L_HANDBRAKE2, L_VIEW, L_LOOKBACK1, L_LOOKBACK2, L_HORN, L_WHEEL, L_TILT, L_ACCEPT, L_RESET,
 	L_COUNT
 };
 static const struct
@@ -915,12 +1028,12 @@ static const struct
 	const char *language;
 	const char *text[L_COUNT];
 } g_labels[] = {
-	{"english", {"GAS", "BRAKE", "HAND", "BRAKE", "VIEW", "LOOK", "BACK", "HORN", "WHEEL", "TILT", "ACCEPT"}},
-	{"spanish", {"ACELERAR", "FRENO", "FRENO", "DE MANO", "VISTA", "MIRAR", "ATRAS", "BOCINA", "VOLANTE", "INCLINAR", "ACEPTAR"}},
-	{"french",  {"ACCELERER", "FREIN", "FREIN", "A MAIN", "VUE", "REGARD", "ARRIERE", "KLAXON", "VOLANT", "INCLINER", "VALIDER"}},
-	{"german",  {"GAS", "BREMSE", "HAND", "BREMSE", "KAMERA", "BLICK", "ZURUECK", "HUPE", "LENKRAD", "NEIGEN", "OK"}},
-	{"italian", {"ACCELERA", "FRENO", "FRENO", "A MANO", "VISTA", "GUARDA", "DIETRO", "CLACSON", "VOLANTE", "INCLINA", "CONFERMA"}},
-	{"swedish", {"GAS", "BROMS", "HAND", "BROMS", "VY", "TITTA", "BAKAT", "TUTA", "RATT", "LUTA", "OK"}},
+	{"english", {"GAS", "BRAKE", "HAND", "BRAKE", "VIEW", "LOOK", "BACK", "HORN", "WHEEL", "TILT", "ACCEPT", "RESET"}},
+	{"spanish", {"ACELERAR", "FRENO", "FRENO", "DE MANO", "VISTA", "MIRAR", "ATRAS", "BOCINA", "VOLANTE", "INCLINAR", "ACEPTAR", "RESET"}},
+	{"french",  {"ACCELERER", "FREIN", "FREIN", "A MAIN", "VUE", "REGARD", "ARRIERE", "KLAXON", "VOLANT", "INCLINER", "VALIDER", "RESET"}},
+	{"german",  {"GAS", "BREMSE", "HAND", "BREMSE", "KAMERA", "BLICK", "ZURUECK", "HUPE", "LENKRAD", "NEIGEN", "OK", "RESET"}},
+	{"italian", {"ACCELERA", "FRENO", "FRENO", "A MANO", "VISTA", "GUARDA", "DIETRO", "CLACSON", "VOLANTE", "INCLINA", "CONFERMA", "RESET"}},
+	{"swedish", {"GAS", "BROMS", "HAND", "BROMS", "VY", "TITTA", "BAKAT", "TUTA", "RATT", "LUTA", "OK", "RESET"}},
 };
 static int32_t g_language = -1;
 
@@ -968,9 +1081,15 @@ enum
 	T_WHITE,
 	T_RING,
 	T_KNOB,
-	T_BUTTONS, /* Normal and pressed texture per control, from C_GAS */
+	T_LEVER, /* Gear lever slot */
+	T_LEVER_KNOB,
+	T_GEARS, /* Gear labels: R, N, 1 .. 8 */
+	T_BUTTONS = T_GEARS + 10, /* Normal and pressed texture per control, from C_GAS */
 	T_COUNT = T_BUTTONS + (C_COUNT - C_GAS) * 2
 };
+
+#define LEVER_KNOB_R(u) (34.0f * (u))
+
 
 static GLuint g_program, g_vShader, g_fShader;
 static GLint g_aPosLoc, g_aUVLoc, g_uColorLoc;
@@ -1132,17 +1251,29 @@ static void paintPedal(Canvas *c, int32_t ctrl, BOOL on, float u)
 		case C_CAMERA:
 			paintRoundRect(c, cx, cy, hw, hh, 18.0f * u, 0.0f, on ? g_colBgOn : g_colBg);
 			paintRoundRect(c, cx, cy, hw, hh, 18.0f * u, 2.0f * u, g_colBorder);
-			{
-				/* Camera icon and label */
-				const float s = 1.1f * u, ix = cx - 52.0f * u;
-				paintRoundRect(c, ix, cy + 2.0f * s, 13.0f * s, 9.0f * s, 2.0f * s, 2.5f * s, fg);
-				paintRoundRect(c, ix, cy - 8.5f * s, 5.0f * s, 2.5f * s, 1.0f * s, 0.0f, fg);
-				paintCircle(c, ix, cy + 2.0f * s, 4.5f * s, 2.5f * s, fg);
-				{
-					const float x0 = ix + 18.0f * u, x1 = cx + hw - 10.0f * u;
-					paintTextFit(c, label(L_VIEW), (x0 + x1) / 2.0f, cy, 2.5f * u, x1 - x0, fg);
-				}
-			}
+			paintTextFit(c, label(L_VIEW), cx, cy, 2.5f * u, 2.0f * hw - 16.0f * u, fg);
+			break;
+		case C_DPAD:
+		{
+			const float len = SDL_min(hw, hh), aw = len / 3.0f, s = 0.9f * u, d = len - 28.0f * u;
+			const float p[5] = {cx, cy, len, aw, 10.0f * u};
+			paint(c, sdCross, p, cx - len - 2.0f * u, cy - len - 2.0f * u, cx + len + 2.0f * u, cy + len + 2.0f * u, 0.0f, on ? g_colBgOn : g_colBg);
+			paint(c, sdCross, p, cx - len - 2.0f * u, cy - len - 2.0f * u, cx + len + 2.0f * u, cy + len + 2.0f * u, 2.0f * u, g_colBorder);
+			/* Arrows */
+			paintSegment(c, cx - 11.0f * s, cy - d + 6.0f * s, cx, cy - d - 6.0f * s, 5.0f * s, fg);
+			paintSegment(c, cx, cy - d - 6.0f * s, cx + 11.0f * s, cy - d + 6.0f * s, 5.0f * s, fg);
+			paintSegment(c, cx - 11.0f * s, cy + d - 6.0f * s, cx, cy + d + 6.0f * s, 5.0f * s, fg);
+			paintSegment(c, cx, cy + d + 6.0f * s, cx + 11.0f * s, cy + d - 6.0f * s, 5.0f * s, fg);
+			paintSegment(c, cx - d + 6.0f * s, cy - 11.0f * s, cx - d - 6.0f * s, cy, 5.0f * s, fg);
+			paintSegment(c, cx - d - 6.0f * s, cy, cx - d + 6.0f * s, cy + 11.0f * s, 5.0f * s, fg);
+			paintSegment(c, cx + d - 6.0f * s, cy - 11.0f * s, cx + d + 6.0f * s, cy, 5.0f * s, fg);
+			paintSegment(c, cx + d + 6.0f * s, cy, cx + d - 6.0f * s, cy + 11.0f * s, 5.0f * s, fg);
+			break;
+		}
+		case C_RESET:
+			paintRoundRect(c, cx, cy, hw, hh, 18.0f * u, 0.0f, on ? g_colBgOn : g_colBg);
+			paintRoundRect(c, cx, cy, hw, hh, 18.0f * u, 2.0f * u, g_colBorder);
+			paintTextFit(c, label(L_RESET), cx, cy, 2.5f * u, 2.0f * hw - 16.0f * u, fg);
 			break;
 		case C_MENUOK:
 			paintRoundRect(c, cx, cy, hw, hh, 28.0f * u, 0.0f, on ? g_colBgOn : g_colBg);
@@ -1162,8 +1293,8 @@ static void paintPedal(Canvas *c, int32_t ctrl, BOOL on, float u)
 			break;
 		case C_STEERMODE:
 			/* "on" is the tilt mode here */
-			paintRoundRect(c, cx, cy, hw, hh, hh, 0.0f, g_colBg);
-			paintRoundRect(c, cx, cy, hw, hh, hh, 2.0f * u, g_colBorder);
+			paintRoundRect(c, cx, cy, hw, hh, 18.0f * u, 0.0f, g_colBg);
+			paintRoundRect(c, cx, cy, hw, hh, 18.0f * u, 2.0f * u, g_colBorder);
 			paintTextFit(c, label(on ? L_TILT : L_WHEEL), cx, cy, 2.2f * u, 2.0f * hw - 24.0f * u, g_colText);
 			break;
 	}
@@ -1207,6 +1338,31 @@ static void createTextures(const Layout *l)
 		paintCircle(&c, c.w / 2.0f, c.h / 2.0f, r, 0.0f, g_colKnob);
 		paintCircle(&c, c.w / 2.0f, c.h / 2.0f, 12.0f * u, 0.0f, g_colKnobDot);
 		uploadCanvas(g_tex[T_KNOB], &c);
+	}
+
+	/* Gear lever: slot with + and -, knob, gear labels */
+	{
+		const float w = l->leverX1 - l->leverX0, h = l->leverY1 - l->leverY0;
+		const char *const gears[10] = {"R", "N", "1", "2", "3", "4", "5", "6", "7", "8"};
+		int32_t g;
+		c = newCanvas(w, h);
+		paintRoundRect(&c, w / 2.0f, h / 2.0f, w / 2.0f - 2.0f * u, h / 2.0f - 2.0f * u, w / 2.0f - 2.0f * u, 0.0f, g_colBg);
+		paintRoundRect(&c, w / 2.0f, h / 2.0f, w / 2.0f - 2.0f * u, h / 2.0f - 2.0f * u, w / 2.0f - 2.0f * u, 2.0f * u, g_colBorder);
+		paintRoundRect(&c, w / 2.0f, h / 2.0f, 4.0f * u, h / 2.0f - 46.0f * u, 4.0f * u, 0.0f, g_colBorder); /* Gate */
+		paintText(&c, "+", w / 2.0f, 24.0f * u, 3.0f * u, g_colText);
+		paintText(&c, "-", w / 2.0f, h - 24.0f * u, 3.0f * u, g_colText);
+		uploadCanvas(g_tex[T_LEVER], &c);
+
+		c = newCanvas(2.0f * LEVER_KNOB_R(u) + 4.0f, 2.0f * LEVER_KNOB_R(u) + 4.0f);
+		paintCircle(&c, c.w / 2.0f, c.h / 2.0f, LEVER_KNOB_R(u), 0.0f, g_colKnob);
+		uploadCanvas(g_tex[T_LEVER_KNOB], &c);
+
+		for (g = 0; g < 10; ++g)
+		{
+			c = newCanvas(2.0f * LEVER_KNOB_R(u), 2.0f * LEVER_KNOB_R(u));
+			paintText(&c, gears[g], c.w / 2.0f, c.h / 2.0f, 4.0f * u, g_colTextOn);
+			uploadCanvas(g_tex[T_GEARS + g], &c);
+		}
 	}
 
 	for (ctrl = C_GAS; ctrl < C_COUNT; ++ctrl)
@@ -1287,16 +1443,17 @@ void touchControlsRender(int32_t width, int32_t height)
 	glEnableVertexAttribArray(g_aUVLoc);
 	glActiveTexture(GL_TEXTURE0);
 
-	/* Half wheel (in tilt mode it shows the tilt) */
+	/* Half wheel, only in the race with wheel steering (the pause menu has the D-pad) */
+	if (!g_tiltSteering && mode == OVERLAY_RACE)
 	{
 		const float pad = 4.0f * l.u;
 		const float x0 = l.wheelX - l.wheelOuter - pad, y0 = l.wheelY - l.wheelOuter - pad;
-		const float a = (g_tiltSteering && mode == OVERLAY_RACE) ? alpha * 0.6f : alpha;
+		const float a = alpha;
 		float kx, ky, hw, xy[8];
 
 		drawRect(g_tex[T_RING], x0, y0, x0 + 2.0f * (l.wheelOuter + pad), l.wheelY + 18.0f * l.u, a);
 
-		steer = (mode == OVERLAY_RACE) ? currentSteer() : g_wheelSteer;
+		steer = g_wheelSteer;
 		sn = sinf(steer * WHEEL_MAX_DEG * (float)M_PI / 180.0f);
 		cs = cosf(steer * WHEEL_MAX_DEG * (float)M_PI / 180.0f);
 		kx = l.wheelX + sn * l.wheelKnobOrbit;
@@ -1319,15 +1476,29 @@ void touchControlsRender(int32_t width, int32_t height)
 		const int32_t on = (ctrl == C_STEERMODE) ? g_tiltSteering : (g_pressed[ctrl] > 0);
 		if (ctrl == C_STEERMODE && !g_accelAvailable)
 			continue;
-		if (mode == OVERLAY_PAUSE ? !shownInPause(ctrl) : ctrl == C_MENUOK)
+		if (!ctrlShown(ctrl, mode == OVERLAY_PAUSE))
 			continue;
-		/* In the race the gear buttons show the opposite arrow (Javier's choice), in the pause menu they are Up / Down */
+		if (ctrl == C_GEARUP || ctrl == C_GEARDOWN)
+			continue; /* Drawn as the gear lever below */
 		tex = ctrl;
-		if (mode == OVERLAY_RACE && ctrl == C_GEARUP)
-			tex = C_GEARDOWN;
-		else if (mode == OVERLAY_RACE && ctrl == C_GEARDOWN)
-			tex = C_GEARUP;
 		drawRect(g_tex[T_BUTTONS + (tex - C_GAS) * 2 + on], r->x0, r->y0, r->x0 + ceilf(r->x1 - r->x0), r->y0 + ceilf(r->y1 - r->y0), alpha);
+	}
+
+	/* Sequential gear lever with the current gear on the knob, pushed up / down while pressed */
+	if (mode == OVERLAY_RACE)
+	{
+		const float kr = LEVER_KNOB_R(l.u);
+		const float kx = (l.leverX0 + l.leverX1) / 2.0f;
+		float ky = (l.leverY0 + l.leverY1) / 2.0f;
+		int32_t gear = nfsHudGearIndex;
+		if (g_pressed[C_GEARUP] > 0)
+			ky -= 40.0f * l.u;
+		else if (g_pressed[C_GEARDOWN] > 0)
+			ky += 40.0f * l.u;
+		drawRect(g_tex[T_LEVER], l.leverX0, l.leverY0, l.leverX0 + ceilf(l.leverX1 - l.leverX0), l.leverY0 + ceilf(l.leverY1 - l.leverY0), alpha);
+		drawRect(g_tex[T_LEVER_KNOB], kx - kr - 2.0f, ky - kr - 2.0f, kx + kr + 2.0f, ky + kr + 2.0f, alpha);
+		if (gear >= 0 && gear < 10)
+			drawRect(g_tex[T_GEARS + gear], kx - kr, ky - kr, kx + kr, ky + kr, 1.0f);
 	}
 
 	glDisableVertexAttribArray(g_aPosLoc);

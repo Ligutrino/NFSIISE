@@ -6,7 +6,7 @@ Native 64-bit Linux build (x86-64) of the C++ translation, OpenGL 2. No 32-bit l
 
 ## Changes since [zaps166/NFSIISE](https://github.com/zaps166/NFSIISE) `master` (wrapper 1.4.0)
 
-Full list (also Android): [CHANGELOG.md](https://github.com/Ligutrino/NFSIISE/blob/android/CHANGELOG.md).
+Full list (also Android): [CHANGELOG.md](https://github.com/Ligutrino/NFSIISE/blob/main/CHANGELOG.md).
 
 ### All platforms
 
@@ -31,7 +31,7 @@ Full list (also Android): [CHANGELOG.md](https://github.com/Ligutrino/NFSIISE/bl
 
 - Native 64-bit build of the C++ translation (`./compile_nfs cpp64`), OpenGL 2. No 32-bit (multilib) libraries are needed.
 - Release tarball `nfs2se-2.0.0-linux-x86_64.tar.gz` (binary, `nfs2se.conf.template`, `install.win`, `text.*`, `convert_to_lowercase`, `nfs2se.desktop`, `nfs2se.png`), built by GitHub Actions (`.github/workflows/linux.yml`) on Ubuntu 22.04: runs on glibc 2.35 and newer (Ubuntu 22.04+, Linux Mint 21+, Debian 12+).
-- The workflow attaches the tarball to a published release whose tag contains `linux` (for example `v2.0.0-linux-x86_64`); the Android workflow skips those releases.
+- The workflow attaches the tarball to a published release (for example `v2.0.0`), next to the Android APKs.
 
 ## Install
 
