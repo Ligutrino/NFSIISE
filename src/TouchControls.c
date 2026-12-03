@@ -82,7 +82,10 @@ typedef struct
 {
 	SDL_FingerID id;
 	int32_t ctrl; /* -1 - free */
+	BOOL lever; /* On the gear lever: ctrl is C_LEVER_IDLE until a slide picks gear up / down */
+	float startY;
 } Finger;
+#define C_LEVER_IDLE C_COUNT /* Finger on the gear lever, not shifting (not a real control) */
 static Finger g_fingers[MAX_FINGERS];
 static BOOL g_fingersInit;
 
@@ -145,8 +148,10 @@ static void computeLayout(int32_t w, int32_t h, Layout *l)
 	l->leverY1 = h - 240.0f * u;
 	l->rects[C_GEARUP].x0 = l->rects[C_GEARDOWN].x0 = l->leverX0;
 	l->rects[C_GEARUP].x1 = l->rects[C_GEARDOWN].x1 = l->leverX1;
+	/* Tapping the "+" / "-" ends shifts at once, the middle shifts by sliding */
 	l->rects[C_GEARUP].y0 = l->leverY0;
-	l->rects[C_GEARUP].y1 = l->rects[C_GEARDOWN].y0 = (l->leverY0 + l->leverY1) / 2.0f;
+	l->rects[C_GEARUP].y1 = l->leverY0 + 56.0f * u;
+	l->rects[C_GEARDOWN].y0 = l->leverY1 - 56.0f * u;
 	l->rects[C_GEARDOWN].y1 = l->leverY1;
 
 	/* Out of the game HUD (top bar, about 15% of the 4:3 picture): in the right black bar if it is wide enough, otherwise below the HUD */
@@ -233,6 +238,9 @@ static int32_t hitTest(const Layout *l, float x, float y, BOOL pedalsOnly)
 			return i;
 	}
 
+	if (!pedalsOnly && !g_pauseOnly && x >= l->leverX0 - margin && x < l->leverX1 + margin && y >= l->leverY0 - margin && y < l->leverY1 + margin)
+		return C_LEVER_IDLE;
+
 	if (!pedalsOnly && !g_tiltSteering && !g_pauseOnly)
 	{
 		const float dx = x - l->wheelX, dy = y - l->wheelY;
@@ -244,7 +252,7 @@ static int32_t hitTest(const Layout *l, float x, float y, BOOL pedalsOnly)
 }
 
 /* Game (NFS2SE.cpp) */
-extern int32_t *nfsHudGear; /* 0 reverse, 1 neutral, 2 first, ... */
+extern int32_t nfsHudGearIndex; /* 0 reverse, 1 neutral, 2 first, ... */
 extern int32_t *nfsRaceTicks; /* Race simulation ticks */
 
 /* Visibility */
@@ -511,7 +519,7 @@ static void pressCtrl(int32_t ctrl)
 }
 static void releaseCtrl(int32_t ctrl)
 {
-	if (g_pressed[ctrl] <= 0)
+	if (ctrl >= C_COUNT || g_pressed[ctrl] <= 0)
 		return;
 	if (--g_pressed[ctrl] == 0)
 	{
@@ -680,11 +688,15 @@ BOOL touchControlsHandleFinger(const SDL_Event *event)
 				{
 					g_fingers[i].id = tf->fingerId;
 					g_fingers[i].ctrl = ctrl;
+					g_fingers[i].lever = (ctrl == C_LEVER_IDLE || ctrl == C_GEARUP || ctrl == C_GEARDOWN);
+					g_fingers[i].startY = y;
 					break;
 				}
 			}
 			if (i == MAX_FINGERS)
 				return true;
+			if (ctrl == C_LEVER_IDLE)
+				return true; /* Waits for a slide */
 			pressCtrl(ctrl);
 			if (ctrl == C_WHEEL)
 				updateWheel(&l, x, y);
@@ -702,6 +714,16 @@ BOOL touchControlsHandleFinger(const SDL_Event *event)
 			else if (f->ctrl == C_DPAD)
 			{
 				updateDpad(&l, x, y);
+			}
+			else if (f->lever && f->ctrl == C_LEVER_IDLE)
+			{
+				/* One shift per slide, held until the finger is lifted */
+				const float dy = y - f->startY;
+				if (dy <= -30.0f * l.u || dy >= 30.0f * l.u)
+				{
+					f->ctrl = dy < 0.0f ? C_GEARUP : C_GEARDOWN;
+					pressCtrl(f->ctrl);
+				}
 			}
 			else if (f->ctrl == C_GAS || f->ctrl == C_BRAKE || f->ctrl == C_HANDBRAKE)
 			{
@@ -1467,7 +1489,7 @@ void touchControlsRender(int32_t width, int32_t height)
 		const float kr = LEVER_KNOB_R(l.u);
 		const float kx = (l.leverX0 + l.leverX1) / 2.0f;
 		float ky = (l.leverY0 + l.leverY1) / 2.0f;
-		int32_t gear = nfsHudGear ? nfsHudGear[0] : 1;
+		int32_t gear = nfsHudGearIndex;
 		if (g_pressed[C_GEARUP] > 0)
 			ky -= 40.0f * l.u;
 		else if (g_pressed[C_GEARDOWN] > 0)
